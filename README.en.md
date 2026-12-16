@@ -1,8 +1,12 @@
-# DiskLens Timeline
+# DiskLens Timeline · Windows disk space monitor
 
-**Where did those 8 GiB go, and why did they come back?**
+**Eight GiB disappeared from C: and came back before you could check. What happened?**
 
-DiskLens is a Windows tray app that keeps a local history of free space on C:. Click a dip in the chart to inspect recorded file changes within two minutes on either side. Compare those changes with pagefile size, hibernation storage and NTFS reservations.
+DiskLens records free space on C: from the Windows system tray. Click a dip on the timeline to inspect file changes recorded within two minutes on either side. If DiskLens caught a temporary file growing and disappearing, you can still see its path and observed peak size after deletion.
+
+- **Investigate sudden drops.** DiskLens generates a report when free space changes by 3 GiB in either direction or disk usage grows by 500 MiB within five minutes.
+- **Track gradual growth.** Rank folders by net growth, inspect individual files and compare changes in pagefile size, hibernation storage and NTFS reservations.
+- **Keep records local.** Run from any writable local drive. DiskLens stores history in the adjacent `data/` folder. It requires no account and does not upload monitoring data.
 
 [中文说明](README.md) · [Report an issue](../../issues/new/choose) · [MIT](LICENSE)
 
@@ -26,7 +30,7 @@ Run from PowerShell in the project directory.
 
 - **目录明细 → 开机启动** enables startup at sign-in for the current user. To move the app, exit via **退出监控** in the tray, move the executable and its sibling `data\` folder together, then launch once from the new location. The monitored drive remains C:.
 - **最近增长** ranks direct file growth by folder. **短时大文件** lists observed peaks of at least 100 MiB followed by a decrease within ten minutes. **系统变化** shows system storage and memory metrics.
-- Capacity checks and file notification batches run roughly every two seconds. Reports trigger at ±3 GiB from the last baseline or 500 MiB of growth within five minutes. Directory scans run on first use, during daily calibration, on request and after some poorly explained changes.
+- Capacity checks and file notification batches run roughly every two seconds. Directory scans run on first use, during daily calibration, on request and after some poorly explained changes.
 - The optional Python tool uses 64-bit Python with Tk, psutil and Windows performance APIs. Run `python -m pip install -r requirements.txt`, then `python -B test_memory.py` and `python memory_watch.pyw`. It compares process and kernel pool trends, Windows Error Reporting events and game sessions. It inspects Java arguments for game markers without logging the arguments.
 
 ## Limits and privacy
