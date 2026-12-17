@@ -13,8 +13,8 @@ using System.Text;
 
 [assembly: System.Reflection.AssemblyTitle("DiskLens")]
 [assembly: System.Reflection.AssemblyProduct("DiskLens Timeline")]
-[assembly: System.Reflection.AssemblyVersion("2.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.2.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.2.1.0")]
 
 namespace DiskLens {
     internal static class Program {
@@ -77,6 +77,49 @@ namespace DiskLens {
         public PanelCanvas() { DoubleBuffered=true; ResizeRedraw=true; }
     }
     internal class Dashboard:Form {
+        Form exitPrompt;
+
+        void RequestExit() {
+            if(closing || IsDisposed) return;
+            if(exitPrompt!=null) {
+                exitPrompt.Activate();
+                return;
+            }
+            using(var prompt=new Form {
+                Text="DiskLens · 退出监控", FormBorderStyle=FormBorderStyle.FixedDialog,
+                StartPosition=FormStartPosition.CenterScreen, MaximizeBox=false, MinimizeBox=false,
+                ShowInTaskbar=!Visible, Font=Font, AutoScaleMode=AutoScaleMode.Dpi,
+                AutoScaleDimensions=new SizeF(96,96), ClientSize=new Size(396,156)
+            }) {
+                var message=new Label {
+                    Text="确定要退出 C 盘监控吗？\r\n退出后将停止记录空间变化，已有历史会保留。",
+                    Location=new Point(20,14), Size=new Size(360,76), TextAlign=ContentAlignment.MiddleLeft
+                };
+                var keep=new Button {
+                    Text="继续监控", DialogResult=DialogResult.Cancel, TabIndex=0,
+                    Location=new Point(154,102), Size=new Size(106,36), UseVisualStyleBackColor=true
+                };
+                var quit=new Button {
+                    Text="确认退出", DialogResult=DialogResult.OK, TabIndex=1,
+                    Location=new Point(270,102), Size=new Size(106,36), UseVisualStyleBackColor=true
+                };
+                prompt.Controls.AddRange(new Control[]{message,keep,quit});
+                prompt.AcceptButton=keep;
+                prompt.CancelButton=keep;
+                prompt.ActiveControl=keep;
+                exitPrompt=prompt;
+                try {
+                    if(prompt.ShowDialog(Visible ? this : null)!=DialogResult.OK) return;
+                } finally {
+                    exitPrompt=null;
+                }
+            }
+            if(!closing && !IsDisposed) {
+                closing=true;
+                Close();
+            }
+        }
+
         const string Root=@"C:\";
         static readonly Color Ink=Color.FromArgb(24,43,66), Muted=Color.FromArgb(88,108,130),
             Accent=Color.FromArgb(24,93,185), Teal=Color.FromArgb(10,127,107),
@@ -176,7 +219,7 @@ namespace DiskLens {
         readonly Font metric=new Font("Segoe UI",14f,FontStyle.Bold);
         public Dashboard(EventWaitHandle wake,bool test) {
             signal=wake; verify=test;
-            Text="C 盘监控   ·   DiskLens 2.2";
+            Text="C 盘监控   ·   DiskLens 2.2.1";
             AutoScaleMode=AutoScaleMode.None;
             Font=new Font("Microsoft YaHei UI",9.5f);
             Icon=MakeIcon(); BackColor=Bg; ForeColor=Ink;
@@ -198,7 +241,7 @@ namespace DiskLens {
                 });
                 menu.Items.Add("打开数据目录",null,(s,e)=>Explore(Units.Home));
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add("退出监控",null,(s,e)=>{ closing=true; Close(); });
+                menu.Items.Add("退出监控",null,(s,e)=>RequestExit());
                 tray.Icon=Icon; tray.Text="C 盘监控"; tray.ContextMenuStrip=menu;
                 tray.DoubleClick+=(s,e)=>ShowHome();
                 tray.Visible=true;

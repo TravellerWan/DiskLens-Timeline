@@ -399,7 +399,7 @@ namespace DiskLens {
                 "数据范围   "+data.points[0].time.ToString("MM-dd HH:mm:ss")+"  至  "+data.time.ToString("MM-dd HH:mm:ss")+
                 "      ·      目录快照跳过 "+data.missed+" 个不可读项";
             Txt(footer,small,error!=""?Amber:Muted,outer+3,h-40,w-170,34);
-            Txt("DiskLens  2.2",small,Muted,w-154,h-40,128,34,2);
+            Txt("DiskLens  2.2.1",small,Muted,w-154,h-40,128,34,2);
             if(focus>=0 && focus<hits.Count)ControlPaint.DrawFocusRectangle(canvas,hits[focus].box,Blue,White);
         }
         public void Verify(string directory) {

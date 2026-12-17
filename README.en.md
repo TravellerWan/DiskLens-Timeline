@@ -16,7 +16,7 @@ The example uses synthetic data. At 20:18 a dump reached 8 GiB and disappeared s
 
 ## Build and run
 
-Version 2.2 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
+Version 2.2.1 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
 
 > An earlier test executable triggered a 360 heuristic detection. Its cause remains unresolved. This repository distributes source only. Review it before building. If a security product flags a build, stop and keep the detection details. Leave protection enabled.
 
@@ -28,7 +28,8 @@ Run from PowerShell in the project directory.
 .\DiskLens.exe
 ```
 
-- **目录明细 → 开机启动** enables startup at sign-in for the current user. To move the app, exit via **退出监控** in the tray, move the executable and its sibling `data\` folder together, then launch once from the new location. The monitored drive remains C:.
+- **目录明细 → 开机启动** enables startup at sign-in for the current user. To move the app, select **退出监控** in the tray and click **确认退出**, move the executable and its sibling `data\` folder together, then launch once from the new location. The monitored drive remains C:.
+- **继续监控** is the default in the exit dialog. Pressing Enter with the default selected, pressing Esc or closing the dialog keeps monitoring active.
 - **最近增长** ranks direct file growth by folder. **短时大文件** lists observed peaks of at least 100 MiB followed by a decrease within ten minutes. **系统变化** shows system storage and memory metrics.
 - Capacity checks and file notification batches run roughly every two seconds. Directory scans run on first use, during daily calibration, on request and after some poorly explained changes.
 - The optional Python tool uses 64-bit Python with Tk, psutil and Windows performance APIs. Run `python -m pip install -r requirements.txt`, then `python -B test_memory.py` and `python memory_watch.pyw`. It compares process and kernel pool trends, Windows Error Reporting events and game sessions. It inspects Java arguments for game markers without logging the arguments.
