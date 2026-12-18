@@ -14,9 +14,15 @@ DiskLens records free space on C: from the Windows system tray. Click a dip on t
 
 The example uses synthetic data. At 20:18 a dump reached 8 GiB and disappeared seven minutes later. The left panel accounts for a separate 10 GiB of net growth. Adding transient peaks to net growth would overstate disk use.
 
+## Changes in 2.3.0
+
+Choose **近 48 小时** for a two-day view. Each sampling interval keeps both extremes and the last reading. **短时事件汇总** groups related transient files and estimates overlapping peaks. Double-click an event for individual paths.
+
+**快照软件净变化** shows signed changes by application category. **快照增长排行** ranks direct folder growth between the displayed snapshots. Both use existing local data. Moved directories get a bounded metadata check of up to 4,096 entries per batch. Small deltas accumulate by folder. Paging and hibernation changes use system samples at interval boundaries. **系统变化** now records paged and nonpaged kernel pools. These measurements alone cannot identify a faulty driver.
+
 ## Build and run
 
-Version 2.2.1 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
+Version 2.3.0 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
 
 > An earlier test executable triggered a 360 heuristic detection. Its cause remains unresolved. This repository distributes source only. Review it before building. If a security product flags a build, stop and keep the detection details. Leave protection enabled.
 
@@ -30,7 +36,7 @@ Run from PowerShell in the project directory.
 
 - **目录明细 → 开机启动** enables startup at sign-in for the current user. To move the app, select **退出监控** in the tray and click **确认退出**, move the executable and its sibling `data\` folder together, then launch once from the new location. The monitored drive remains C:.
 - **继续监控** is the default in the exit dialog. Pressing Enter with the default selected, pressing Esc or closing the dialog keeps monitoring active.
-- **最近增长** ranks direct file growth by folder. **短时大文件** lists observed peaks of at least 100 MiB followed by a decrease within ten minutes. **系统变化** shows system storage and memory metrics.
+- **最近增长** ranks direct file growth by folder. **短时事件** lists observed peaks of at least 100 MiB followed by a decrease within ten minutes. **系统变化** shows system storage and memory metrics.
 - Capacity checks and file notification batches run roughly every two seconds. Directory scans run on first use, during daily calibration, on request and after some poorly explained changes.
 - The optional Python tool uses 64-bit Python with Tk, psutil and Windows performance APIs. Run `python -m pip install -r requirements.txt`, then `python -B test_memory.py` and `python memory_watch.pyw`. It compares process and kernel pool trends, Windows Error Reporting events and game sessions. It inspects Java arguments for game markers without logging the arguments.
 

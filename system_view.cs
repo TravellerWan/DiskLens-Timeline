@@ -21,7 +21,7 @@ namespace DiskLens {
         bool loading;
         DateTime lastHistory=DateTime.MinValue;
         public SystemView(SystemTrace source) {
-            trace=source; Text="系统变化   ·   DiskLens 2.2"; ClientSize=new Size(1080,644);
+            trace=source; Text="系统变化   ·   DiskLens 2.3.0"; ClientSize=new Size(1080,644);
             MinimumSize=new Size(1040,560); StartPosition=FormStartPosition.CenterScreen;
             Font=new Font("Microsoft YaHei UI",9.5f); ForeColor=Ink; BackColor=Color.FromArgb(242,246,251);
             title.Text="系统变化"; title.Font=new Font(Font.FontFamily,16,FontStyle.Bold);
@@ -110,12 +110,12 @@ namespace DiskLens {
                 }
                 note.Text="来源为 Windows NTFS 事件 142。每行是一个区间内的极值，不能推断先后顺序或精确变化时间。\r\n分页文件为事件中的记录值。保留空间包含存储预留，两者不可相加。";
             } else {
-                Columns(new[]{"采样时间","可用空间","分页文件","休眠文件","NTFS 保留","已用内存","已提交","原因"},new[]{145,108,108,108,110,108,110,151});
+                Columns(new[]{"采样时间","可用空间","分页文件","休眠文件","NTFS 保留","已用内存","已提交","分页池","非分页池","原因"},new[]{131,94,90,89,90,89,90,90,90,128});
                 for(int i=0;i<rows.Count;i++) {
                     var r=rows[i]; if(view==1 && r.reason=="定时")continue;
-                    Add(new[]{r.when.ToString("MM-dd HH:mm:ss"),Reading.Show(r.free),Reading.Show(r.page),Reading.Show(r.hiber),Reading.Show(r.reserve),Reading.Show(r.ram),Reading.Show(r.commit),r.reason},i);
+                    Add(new[]{r.when.ToString("MM-dd HH:mm:ss"),Reading.Show(r.free),Reading.Show(r.page),Reading.Show(r.hiber),Reading.Show(r.reserve),Reading.Show(r.ram),Reading.Show(r.commit),Reading.Show(r.paged),Reading.Show(r.nonpaged),r.reason},i);
                 }
-                note.Text="选中记录查看相邻变化和当时私有内存最高的进程。进程排名只能说明同时段的内存占用，不能证明谁写入了磁盘。\r\n顶部为当前读数。卷影存储与还原点每 30 分钟尝试读取一次，查询失败时不按零计算。";
+                note.Text="分页池与非分页池是内核内存，持续上升只提供线索。进程排名只能说明同时段的内存占用，不能证明谁写入了磁盘。\r\n顶部为当前读数。卷影存储与还原点每 30 分钟尝试读取一次，查询失败时不按零计算。";
             }
             grid.EndUpdate();
             if(grid.Items.Count==0) { detail.Text="暂无记录。Windows 历史区间可回看本机已有的 NTFS 日志。";return; }
@@ -149,7 +149,7 @@ namespace DiskLens {
                 var a=rows[i+1];
                 diff="较 "+a.when.ToString("MM-dd HH:mm:ss")+"    已用空间 "+Reading.Change(v.free,a.free)+"     分页 "+Reading.Change(a.page,v.page)+"     休眠 "+Reading.Change(a.hiber,v.hiber)+"     保留 "+Reading.Change(a.reserve,v.reserve);
             }
-            detail.Text=diff+"\r\n已提交 "+Reading.Show(v.commit)+" / "+Reading.Show(v.limit)+"      卷影存储 "+v.shadow+"      还原点 "+v.restore+
+            detail.Text=diff+"\r\n已提交 "+Reading.Show(v.commit)+" / "+Reading.Show(v.limit)+"      内核分页池 "+Reading.Show(v.paged)+"      非分页池 "+Reading.Show(v.nonpaged)+
                 "\r\n进程私有内存前五    "+(v.top==""?"未取得":v.top.Replace("|","      "));
         }
         void Export() {
@@ -158,7 +158,7 @@ namespace DiskLens {
                 try {
                     using(var output=new StreamWriter(d.FileName,false,Encoding.UTF8)) {
                         bool history=mode.SelectedIndex==2;
-                        output.WriteLine(history?"开始时间,结束时间,可用最小字节,可用最大字节,分页字节,保留最小字节,保留最大字节":"本地时间,可用字节,分页字节,休眠字节,保留字节,存储预留字节,已用物理内存字节,物理内存字节,已提交字节,提交上限字节,原因,进程私有内存前五,卷影存储,还原点");
+                        output.WriteLine(history?"开始时间,结束时间,可用最小字节,可用最大字节,分页字节,保留最小字节,保留最大字节":"本地时间,可用字节,分页字节,休眠字节,保留字节,存储预留字节,已用物理内存字节,物理内存字节,已提交字节,提交上限字节,原因,进程私有内存前五,卷影存储,还原点,内核分页池字节,内核非分页池字节");
                         foreach(ListViewItem item in grid.Items) {
                             var w=item.Tag as NtfsWindow;
                             if(w!=null) output.WriteLine("{0:s},{1:s},{2},{3},{4},{5},{6}",w.start,w.end,w.min,w.max,w.page,w.rmin,w.rmax);

@@ -14,6 +14,7 @@ using System.Xml;
 namespace DiskLens {
     internal class Reading {
         public DateTime when;
+        public long paged=-1,nonpaged=-1;
         public long free=-1, page=-1, hiber=-1, reserve=-1, storage=-1, ram=-1, physical=-1, commit=-1, limit=-1;
         public string reason="", top="", shadow="", restore="";
         public static string Show(long value) { return value<0?"不可用":Units.Size(value); }
@@ -22,14 +23,16 @@ namespace DiskLens {
             long? d=Diff(old,now); return d.HasValue?Units.Delta(d.Value):"—";
         }
         public string Encode() {
-            return String.Join("\t",new object[]{when.ToString("O"),free,page,hiber,reserve,storage,ram,physical,commit,limit,reason,top,shadow,restore});
+            return String.Join("\t",new object[]{when.ToString("O"),free,page,hiber,reserve,storage,ram,physical,commit,limit,reason,top,shadow,restore,paged,nonpaged});
         }
         public static Reading Decode(string line) {
             var a=line.Split('\t'); DateTime t;
-            if(a.Length!=14 || !DateTime.TryParse(a[0],out t)) return null;
+            if((a.Length!=14 && a.Length!=16) || !DateTime.TryParse(a[0],out t)) return null;
             long[] n=new long[10];
             for(int i=1;i<=9;i++) if(!long.TryParse(a[i],out n[i])) return null;
-            return new Reading{when=t,free=n[1],page=n[2],hiber=n[3],reserve=n[4],storage=n[5],ram=n[6],
+            long paged=-1,nonpaged=-1;
+            if(a.Length==16 && (!long.TryParse(a[14],out paged) || !long.TryParse(a[15],out nonpaged)))return null;
+            return new Reading{when=t,paged=paged,nonpaged=nonpaged,free=n[1],page=n[2],hiber=n[3],reserve=n[4],storage=n[5],ram=n[6],
                 physical=n[7],commit=n[8],limit=n[9],reason=a[10],top=a[11],shadow=a[12],restore=a[13]};
         }
     }
@@ -78,6 +81,7 @@ namespace DiskLens {
             if(GetPerformanceInfo(out p,(uint)Marshal.SizeOf(typeof(Perf)))) {
                 long unit=(long)p.pageSize.ToUInt64();
                 v.physical=unit*(long)p.ram.ToUInt64(); v.ram=v.physical-unit*(long)p.avail.ToUInt64();
+                v.paged=unit*(long)p.paged.ToUInt64(); v.nonpaged=unit*(long)p.nonpaged.ToUInt64();
                 v.commit=unit*(long)p.total.ToUInt64(); v.limit=unit*(long)p.limit.ToUInt64();
             }
             return v;
@@ -141,6 +145,8 @@ namespace DiskLens {
             if(a==null)return "启动";
             if(a.page!=b.page || a.hiber!=b.hiber) return "系统文件变化";
             if(Math.Abs(a.reserve-b.reserve)>=64*Units.MB) return "保留空间变化";
+            if((a.paged>=0 && b.paged>=0 && Math.Abs(a.paged-b.paged)>=128*Units.MB) ||
+               (a.nonpaged>=0 && b.nonpaged>=0 && Math.Abs(a.nonpaged-b.nonpaged)>=128*Units.MB))return "内核池变化";
             if(force)return "容量事件";
             if(a.limit>0 && b.limit>0 && a.commit*1.0/a.limit<0.9 && b.commit*1.0/b.limit>=0.9)return "提交量达 90%";
             if(b.when-a.when>=TimeSpan.FromMinutes(1))return "定时";

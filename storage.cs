@@ -252,7 +252,64 @@ namespace DiskLens {
         readonly Dictionary<string,bool> pending=new Dictionary<string,bool>(Units.CI);
         readonly Dictionary<string,long> known=new Dictionary<string,long>(Units.CI);
         readonly string folder,root;
-        FileSystemWatcher watcher;
+        FileSystemWatcher watcher,dirs;
+        readonly Dictionary<string,bool> trees=new Dictionary<string,bool>(Units.CI);
+        readonly Dictionary<string,Dictionary<string,long>> small=new Dictionary<string,Dictionary<string,long>>(Units.CI);
+        internal static bool Managed(string path) {
+            return Units.CI.Equals(path,@"C:\pagefile.sys") || Units.CI.Equals(path,@"C:\hiberfil.sys");
+        }
+        bool Ignored(string path) {
+            return Managed(path) || Units.CI.Equals(path,folder) ||
+                path.StartsWith(folder.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase);
+        }
+        void QueueTree(string path,bool added) {
+            lock(gate) {
+                if(Ignored(path))return;
+                if(trees.Count>=512) { lost=true; return; }
+                trees[path]=added;
+            }
+        }
+        // 只查看新目录，按批限制遍历工作量。目录移出时只查内存中的基准。
+        void Expand(Dictionary<string,bool> batch,Dictionary<string,bool> changes) {
+            if(changes.Count==0)return;
+            var removed=new HashSet<string>(changes.Where(p=>!p.Value).Select(p=>p.Key),Units.CI);
+            if(removed.Count!=0)foreach(var path in known.Keys) {
+                if(removed.Count<=3) {
+                    bool match=false;
+                    foreach(string dir in removed)if(path.Length>dir.Length && path[dir.Length]=='\\' &&
+                        path.StartsWith(dir,StringComparison.OrdinalIgnoreCase)){match=true;break;}
+                    if(!match)continue;
+                }
+                for(string parent=Units.Parent(path);parent.Length>3;parent=Units.Parent(parent)) {
+                    if(!removed.Contains(parent))continue;
+                    if(batch.Count>=16000){lost=true;return;}
+                    batch[path]=false;break;
+                }
+            }
+            var todo=new Queue<string>(changes.Where(p=>p.Value).Select(p=>p.Key));
+            var visited=new HashSet<string>(Units.CI);
+            int budget=4096;
+            while(todo.Count>0) {
+                string dir=todo.Dequeue();
+                if(Ignored(dir) || !visited.Add(dir))continue;
+                try {
+                    if(--budget<0){lost=true;return;}
+                    if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
+                    foreach(string name in Directory.EnumerateFileSystemEntries(dir)) {
+                        if(--budget<0 || batch.Count>=16000){lost=true;return;}
+                        if(Ignored(name))continue;
+                        var attr=File.GetAttributes(name);
+                        if((attr&FileAttributes.ReparsePoint)!=0)continue;
+                        if((attr&FileAttributes.Directory)!=0)todo.Enqueue(name);
+                        else batch[name]=true;
+                    }
+                } catch(DirectoryNotFoundException) { }
+                catch(FileNotFoundException) { }
+                catch(IOException) { lost=true; }
+                catch(UnauthorizedAccessException) { lost=true; }
+                catch(ArgumentException) { lost=true; }
+            }
+        }
         public volatile bool lost;
         public Journal(string rootPath,string dataPath) { root=rootPath; folder=dataPath; }
         public void Start() {
@@ -266,25 +323,39 @@ namespace DiskLens {
             watcher.Deleted+=(s,e)=>Queue(e.FullPath,false);
             watcher.Renamed+=(s,e)=>{ Queue(e.OldFullPath,false); Queue(e.FullPath,true); };
             watcher.Error+=(s,e)=>{ lost=true; Units.Error(e.GetException()); };
+            dirs=new FileSystemWatcher(root);
+            dirs.IncludeSubdirectories=true;
+            dirs.InternalBufferSize=32768;
+            dirs.NotifyFilter=NotifyFilters.DirectoryName;
+            dirs.Created+=(s,e)=>QueueTree(e.FullPath,true);
+            dirs.Deleted+=(s,e)=>QueueTree(e.FullPath,false);
+            dirs.Renamed+=(s,e)=>{QueueTree(e.OldFullPath,false);QueueTree(e.FullPath,true);};
+            dirs.Error+=(s,e)=>{lost=true;Units.Error(e.GetException());};
+            dirs.EnableRaisingEvents=true;
             watcher.EnableRaisingEvents=true;
         }
         void Queue(string path,bool created) {
             lock(gate) {
-                if(path.StartsWith(folder.TrimEnd('\\')+"\\",StringComparison.OrdinalIgnoreCase)) return;
+                if(Ignored(path))return;
                 if(pending.Count>=12000) { lost=true; return; }
-                if(!pending.ContainsKey(path)) pending[path]=created;
+                if(created || !pending.ContainsKey(path))pending[path]=created;
             }
         }
         public void Seed(Snapshot s) {
-            known.Clear();
-            foreach(string p in s.files) known[p]=s.sizes[p];
+            known.Clear(); small.Clear();
+            foreach(string p in s.files)if(!Ignored(p))known[p]=s.sizes[p];
         }
         // 仅由一个后台线程刷新。短时间多次写入合并为一次净变化。
         public List<Change> Flush() {
-            KeyValuePair<string,bool>[] batch;
-            lock(gate) { batch=pending.ToArray(); pending.Clear(); }
+            Dictionary<string,bool> batch,changes;
+            lock(gate) {
+                batch=new Dictionary<string,bool>(pending,Units.CI); pending.Clear();
+                changes=new Dictionary<string,bool>(trees,Units.CI); trees.Clear();
+            }
+            Expand(batch,changes);
+            var touched=new HashSet<string>(Units.CI);
             var list=new List<Change>();
-            if(known.Count>80000) { known.Clear(); lost=true; }
+            if(known.Count>80000) { known.Clear(); small.Clear(); lost=true; }
             foreach(var kv in batch) {
                 string path=kv.Key;
                 long before,now=0;
@@ -302,12 +373,37 @@ namespace DiskLens {
                 catch(NotSupportedException) { continue; }
                 bool unknown=!seen && !kv.Value;
                 long diff=unknown?0:now-before;
+                string parent=Units.Parent(path);
+                Dictionary<string,long> parts;
+                if(small.TryGetValue(parent,out parts)) {
+                    parts.Remove(path);
+                    if(parts.Count==0)small.Remove(parent);
+                }
                 if((unknown?now:Math.Abs(diff))<Units.MB) {
-                    if(!seen && kv.Value) known[path]=0;
+                    if(!seen && kv.Value && now!=0)known[path]=0;
+                    if(diff!=0) {
+                        if(!small.TryGetValue(parent,out parts))small[parent]=parts=new Dictionary<string,long>(Units.CI);
+                        parts[path]=diff; touched.Add(parent);
+                        // 删除也要保留原始大小，直到本组过账或同名文件重建。
+                        known[path]=before;
+                    }
                     continue;
                 }
                 list.Add(new Change {time=DateTime.Now,path=path,delta=diff,size=now,
                     kind=unknown?"首次观测":now==0?"移除或清空":!seen?"新增或移入":diff>0?"增长":"缩小"});
+            }
+            // 同目录按尚未入账的差值合并。过账后同步基准，后续增长只记差额。
+            foreach(string dir in touched) {
+                Dictionary<string,long> parts;
+                if(!small.TryGetValue(dir,out parts))continue;
+                long net=parts.Values.Sum();
+                if(Math.Abs(net)<Units.MB)continue;
+                foreach(var p in parts) {
+                    known[p.Key]+=p.Value;
+                    if(known[p.Key]==0)known.Remove(p.Key);
+                }
+                small.Remove(dir);
+                list.Add(new Change{time=DateTime.Now,path=dir,kind="目录小额合计",delta=net,size=0});
             }
             if(list.Count>0) {
                 string f=Path.Combine(folder,"activity.tsv");
@@ -329,12 +425,13 @@ namespace DiskLens {
                 foreach(string line in File.ReadLines(f)) {
                     string[] a=line.Split('\t'); long delta,size; DateTime t;
                     if(a.Length!=5 || !DateTime.TryParse(a[0],out t) || !long.TryParse(a[2],out delta) || !long.TryParse(a[3],out size)) continue;
+                    if(Managed(a[4]))continue;
                     q.Enqueue(new Change {time=t,kind=a[1],delta=delta,size=size,path=a[4]});
                     if(q.Count>2000) q.Dequeue();
                 }
             }
             return q.Reverse();
         }
-        public void Dispose() { if(watcher!=null) { watcher.Dispose(); watcher=null; } }
+        public void Dispose() { if(dirs!=null){dirs.Dispose();dirs=null;} if(watcher!=null) { watcher.Dispose(); watcher=null; } }
     }
 }

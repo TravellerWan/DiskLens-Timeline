@@ -13,8 +13,8 @@ using System.Text;
 
 [assembly: System.Reflection.AssemblyTitle("DiskLens")]
 [assembly: System.Reflection.AssemblyProduct("DiskLens Timeline")]
-[assembly: System.Reflection.AssemblyVersion("2.2.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.2.1.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.0.0")]
 
 namespace DiskLens {
     internal static class Program {
@@ -188,7 +188,7 @@ namespace DiskLens {
             if(tab==3) { if(Visible) BuildRows(); else dirty=true; }
         }
         DateTime retryAfter=DateTime.MinValue;
-        readonly string trend=Path.Combine(Units.Home,"capacity.csv");
+        readonly CapacityLog capacity=new CapacityLog(Path.Combine(Units.Home,"capacity.csv"));
         Button up,scan,open;
         Snapshot current,previous;
         Scanner scanner;
@@ -219,7 +219,7 @@ namespace DiskLens {
         readonly Font metric=new Font("Segoe UI",14f,FontStyle.Bold);
         public Dashboard(EventWaitHandle wake,bool test) {
             signal=wake; verify=test;
-            Text="C 盘监控   ·   DiskLens 2.2.1";
+            Text="C 盘监控   ·   DiskLens 2.3.0";
             AutoScaleMode=AutoScaleMode.None;
             Font=new Font("Microsoft YaHei UI",9.5f);
             Icon=MakeIcon(); BackColor=Bg; ForeColor=Ink;
@@ -251,6 +251,7 @@ namespace DiskLens {
             };
             FormClosed+=(s,e)=>{
                 closing=true; timer.Stop();
+                try { capacity.Flush(); } catch(Exception ex) { Units.Error(ex); }
                 if(scanner!=null) scanner.stop=true;
                 journal.Dispose(); tray.Visible=false; tray.Dispose();
                 Application.ExitThread();
@@ -413,11 +414,8 @@ namespace DiskLens {
         public void Begin(bool silent) {
             var handle=Handle;
             try {
-                if(File.Exists(trend)) foreach(string line in File.ReadLines(trend)) {
-                    var a=line.Split(','); DateTime t; long value;
-                    if(a.Length==3 && DateTime.TryParse(a[0],out t) && long.TryParse(a[1],out value) && t>DateTime.Now.AddDays(-1))
-                        points.Add(new KeyValuePair<DateTime,long>(t,value));
-                }
+                foreach(var p in repo.Series(DateTime.Now.AddDays(-1),DateTime.Now))
+                    points.Add(new KeyValuePair<DateTime,long>(p.time,p.used));
                 feed.AddRange(journal.History());
                 foreach(string f in Snapshot.List(Units.Home)) {
                     try { current=Snapshot.Read(f,!verify); break; } catch(Exception ex) { Units.Error(ex); }
@@ -455,6 +453,18 @@ namespace DiskLens {
                     using(var bmp=new Bitmap(v.Width,v.Height)) {
                         v.DrawToBitmap(bmp,new Rectangle(0,0,v.Width,v.Height));
                         bmp.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"build","analysis.png"));
+                    }
+                    foreach(int mode in new[]{9,10,11}) {
+                        v.SelectRange(2,mode,null);
+                        var until=DateTime.Now.AddSeconds(8);
+                        while(DateTime.Now<until && v.Controls.OfType<Label>().Any(l=>l.Text.StartsWith("读取本地记录"))) {
+                            Application.DoEvents(); Thread.Sleep(40);
+                        }
+                        if(v.Controls.OfType<Label>().Any(l=>l.Text.StartsWith("无法读取") || l.Text.StartsWith("读取本地记录")))throw new IOException("分析页加载失败");
+                        using(var bmp=new Bitmap(v.Width,v.Height)) {
+                            v.DrawToBitmap(bmp,new Rectangle(0,0,v.Width,v.Height));
+                            bmp.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"build","mode"+mode+".png"));
+                        }
                     }
                     v.Close();
                 }
@@ -503,6 +513,7 @@ namespace DiskLens {
                 } else if(total-used>17*Units.GB) low=false;
                 DateTime since=trigger.since;
                 bool alreadyPending=trigger.pending;
+                capacity.Observe(now,used,total);
                 long jump=trigger.Sample(now,used,total);
                 var recent=burst.Sample(now,used);
                 Reading sample=null;
@@ -516,17 +527,10 @@ namespace DiskLens {
                     notice="已记录空间变化 "+Units.Delta(jump)+"  ·  "+now.ToString("HH:mm:ss");
                     lastNotice=now;
                 }
-                if(jump!=0 || recent!=null || (now-lastSample).TotalMinutes>=1) {
+                if(jump!=0 || recent!=null || (now-lastSample).TotalMinutes>=1 || now.Minute!=lastSample.Minute) {
                     lastSample=now;
                     points.RemoveAll(p=>p.Key<=now.AddDays(-1));
-                    points.Add(new KeyValuePair<DateTime,long>(now,used));
-                    if(!File.Exists(trend)) File.WriteAllText(trend,"local_time,used_bytes,free_bytes\r\n",Encoding.UTF8);
-                    File.AppendAllText(trend,now.ToString("s")+","+used+","+(total-used)+"\r\n",Encoding.UTF8);
-                    if(new FileInfo(trend).Length>3*Units.MB) {
-                        string tmp=trend+".tmp";
-                        var kept=File.ReadLines(trend).Where(l=>{DateTime t;return l.StartsWith("local_time") || (DateTime.TryParse(l.Split(',')[0],out t) && t>now.AddDays(-30));});
-                        File.WriteAllLines(tmp,kept,Encoding.UTF8); File.Replace(tmp,trend,null);
-                    }
+                    foreach(var p in capacity.Flush())points.Add(new KeyValuePair<DateTime,long>(p.time,p.used));
                     if(!watching) StartWatch();
                 }
                 if(journal.lost) { lostEvents=true; StartWatch(); Warn(new IOException("部分文件事件可能遗漏，可点击立即扫描")); }
@@ -633,7 +637,7 @@ namespace DiskLens {
                     rows.Add(new Row{path=kv.Key,file=true,size=kv.Value,unknown=!had,change=had?kv.Value-old:0,label="实时精查"});
                 }
             } else if(tab==3) {
-                rows.AddRange(feed.Select(c=>new Row{path=c.path,file=true,size=c.size,change=c.delta,unknown=c.kind=="首次观测",label=c.time.ToString("MM-dd HH:mm:ss")+" "+(c.delta>=100*Units.MB?"★":"")+c.kind}));
+                rows.AddRange(feed.Select(c=>new Row{path=c.path,file=c.kind!="目录小额合计",size=c.size,change=c.delta,unknown=c.kind=="首次观测",label=c.time.ToString("MM-dd HH:mm:ss")+" "+(c.delta>=100*Units.MB?"★":"")+c.kind}));
             } else if(current!=null && tab==1 && previous!=null) {
                 var a=current.Direct(); var b=previous.Direct();
                 foreach(var kv in a) {

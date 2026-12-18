@@ -10,14 +10,14 @@ using System.Windows.Forms;
 namespace DiskLens {
     // 只聚合本地历史。显示总览时不触发扫描，不额外订阅文件变动。
     internal sealed class OverviewData {
-        public long total,free;
+        public long total,free,residual;
         public DateTime time,scan;
         public List<TrendPoint> points;
         public List<ActivityRow> usage=new List<ActivityRow>(),growth=new List<ActivityRow>(),bursts=new List<ActivityRow>();
         public Reading metrics;
         public int missed;
         public string source;
-        public static readonly int[] Hours={1,24,168,720};
+        public static readonly int[] Hours={1,24,48,168,720};
         public static List<TrendPoint> Reduce(List<TrendPoint> input,int bins) {
             if(input.Count<=bins*2 || bins<2)return input;
             var result=new List<TrendPoint>{input.First()};
@@ -40,8 +40,9 @@ namespace DiskLens {
             d.points=Reduce(pts,700);
             d.metrics=SystemTrace.Measure(d.time,d.free);
             var analysis=repo.Analyze(pts[0].time,d.time,d.time,d.total-d.free-pts[0].used,d.metrics);
+            d.residual=analysis.delta-analysis.known;
             d.growth=analysis.folders.Where(x=>x.net>0).Take(6).ToList();
-            d.bursts=analysis.files.Where(x=>x.Transient).OrderByDescending(x=>x.peak).ThenBy(x=>x.peakTime).ToList();
+            d.bursts=analysis.Incidents(pts);
             d.source=Snapshot.List(repo.home).FirstOrDefault();
             if(d.source!=null && old!=null && old.source==d.source) {
                 d.usage=old.usage;d.scan=old.scan;d.missed=old.missed;
@@ -232,11 +233,11 @@ namespace DiskLens {
             Box(r,White,15);
             int x=r.X+21,y=r.Y,w=r.Width-42;
             Txt("可用空间趋势",heading,Ink,x,y+12,162,34);
-            string[] tags={"1 小时","24 小时","7 天","30 天"};
+            string[] tags={"1 小时","24 小时","48 小时","7 天","30 天"};
             int bw=w<570?56:64;
-            for(int i=0;i<4;i++){
+            for(int i=0;i<tags.Length;i++){
                 int index=i;
-                ButtonArea(tags[i],new Rectangle(x+w-(4-i)*(bw+3),y+13,bw,31),()=>{
+                ButtonArea(tags[i],new Rectangle(x+w-(tags.Length-i)*(bw+3),y+13,bw,31),()=>{
                     if(period!=index){period=index;Reload();}
                 },period==i);
             }
@@ -300,7 +301,7 @@ namespace DiskLens {
             ButtonArea("最近增长",new Rectangle(x+w-80,y+12,80,31),()=>{growth=true;Invalidate();},growth);
             if(data==null)return;
             var list=growth?data.growth:data.usage;
-            string label=growth?"仅统计有记录的直属文件净增长":"快照 "+(data.scan==DateTime.MinValue?"尚未建立":data.scan.ToString("MM-dd HH:mm:ss")+"  ·  文件逻辑大小");
+            string label=growth?"已记录直属增长  ·  整盘未解释差额 "+Units.Delta(data.residual):"快照 "+(data.scan==DateTime.MinValue?"尚未建立":data.scan.ToString("MM-dd HH:mm:ss")+"  ·  文件逻辑大小");
             Txt(label,small,Muted,x,y+47,w,21);
             if(list.Count==0)Txt(growth?"这段时间没有已知净增长。":"等待首次目录扫描完成。",normal,Muted,x,y+103,w,31,1);
             int shown=Math.Min(list.Count,Math.Max(1,(r.Height-112)/24));
@@ -324,16 +325,16 @@ namespace DiskLens {
                 Hit(box,()=>explore(path),path+"\r\n点击在资源管理器中定位");
             }
             var link=new Rectangle(x,r.Bottom-37,w,30);
-            Txt(growth?"查看全部增长记录  ›":"逐层查看目录和文件  ›",normal,Blue,link.X,link.Y,w,link.Height);
-            Hit(link,()=>{if(growth)Analyze(0);else details();});
+            Txt(growth?"按快照核对增长  ›":"逐层查看目录和文件  ›",normal,Blue,link.X,link.Y,w,link.Height);
+            Hit(link,()=>{if(growth)Analyze(11);else details();});
         }
         void ShortFiles(Rectangle r) {
             Box(r,White,15);
             int x=r.X+21,y=r.Y,w=r.Width-42;
-            Txt("短时大文件",heading,Ink,x,y+11,w-112,34);
+            Txt("短时事件",heading,Ink,x,y+11,w-112,34);
             var all=new Rectangle(x+w-103,y+12,103,33);
             Txt("查看全部  ›",normal,Blue,all.X,all.Y,all.Width,all.Height,2);
-            Hit(all,()=>Analyze(8));
+            Hit(all,()=>Analyze(9));
             if(data==null)return;
             var items=data.bursts;
             Txt("峰值超过或等于 100 MiB，10 分钟内回落",small,Muted,x,y+47,w,21);
@@ -342,16 +343,14 @@ namespace DiskLens {
                 Txt("可切换更长的时间范围查看。",small,Muted,x,y+148,w,29,1);return;
             }
             var largest=items[0];
-            var same=items.Where(a=>a.category==largest.category && Units.Name(a.path)==Units.Name(largest.path)
-                && Math.Abs((a.peakTime-largest.peakTime).TotalSeconds)<=60).ToList();
             var high=new Rectangle(x,y+78,w,77);
             Box(high,high.Contains(mouse)?C(0xDFEBFF):C(0xEFF5FF),10);
-            Txt(largest.category+"  ·  "+same.Count+" 个文件",medium,Ink,x+14,y+85,w-133,29);
-            Txt("峰值合计",small,Muted,x+w-116,y+85,101,26,2);
-            Txt(same.Min(a=>a.peakTime).ToString("HH:mm:ss")+" – "+same.Max(a=>a.last).ToString("HH:mm:ss")+
-                (same.All(a=>a.latest==0)?"   已移除或清空":"   占用已回落"),small,Green,x+14,y+117,w-130,24);
-            Txt(Units.Size(same.Sum(a=>a.peak)),number,Blue,x+w-123,y+111,108,33,2);
-            Hit(high,()=>Analyze(8,largest.peakTime),"逐个查看文件峰值。峰值合计不代表同一时刻的占用。");
+            Txt(largest.category+"  ·  "+largest.events+" 个文件",medium,Ink,x+14,y+85,w-133,29);
+            Txt("估计重叠峰值",small,Muted,x+w-116,y+85,101,26,2);
+            Txt(largest.first.ToString("HH:mm:ss")+" – "+largest.last.ToString("HH:mm:ss")+
+                (largest.latest==0?"   已移除或清空":"   占用已回落"),small,Green,x+14,y+117,w-130,24);
+            Txt(Units.Size(largest.peak),number,Blue,x+w-123,y+111,108,33,2);
+            Hit(high,()=>Analyze(8,largest.peakTime),"查看附近文件。"+largest.context);
             int count=Math.Min(4,Math.Max(0,(r.Height-202)/37));
             int step=Math.Min(54,(r.Height-197)/Math.Max(1,count));
             for(int i=0;i<Math.Min(count,items.Count);i++) {
@@ -359,12 +358,12 @@ namespace DiskLens {
                 var bounds=new Rectangle(x-6,ry,w+12,step);
                 if(bounds.Contains(mouse))Box(bounds,Bg,6);
                 Txt(a.peakTime.ToString("HH:mm:ss"),small,Muted,x,ry,66,step);
-                Txt(Units.Name(a.path),normal,Ink,x+73,ry,w-232,step);
+                Txt(a.category+" × "+a.events,normal,Ink,x+73,ry,w-232,step);
                 Txt(Units.Size(a.peak),numeric,Ink,x+w-160,ry,86,step,2);
                 Txt(a.latest==0?"已清空*":"已回落",small,Green,x+w-68,ry,68,step,2);
-                Hit(bounds,()=>Analyze(8,a.peakTime),a.path+"\r\n"+a.peakTime.ToString("MM-dd HH:mm:ss")+" 时峰值 "+Units.Size(a.peak)+"    回落至 "+Units.Size(a.latest));
+                Hit(bounds,()=>Analyze(8,a.peakTime),a.context+"\r\n"+a.peakTime.ToString("MM-dd HH:mm:ss")+" 时峰值 "+Units.Size(a.peak)+"    回落至 "+Units.Size(a.latest));
             }
-            Txt("* 含移除与移出。峰值合计不计入净增长。",small,Muted,x,r.Bottom-36,w,29);
+            Txt("* 含移除与移出。估计重叠峰值不计入净增长。",small,Muted,x,r.Bottom-36,w,29);
         }
         void Metrics(Rectangle r) {
             Box(r,r.Contains(mouse)?C(0xF9FCFF):White,13);
@@ -399,7 +398,7 @@ namespace DiskLens {
                 "数据范围   "+data.points[0].time.ToString("MM-dd HH:mm:ss")+"  至  "+data.time.ToString("MM-dd HH:mm:ss")+
                 "      ·      目录快照跳过 "+data.missed+" 个不可读项";
             Txt(footer,small,error!=""?Amber:Muted,outer+3,h-40,w-170,34);
-            Txt("DiskLens  2.2.1",small,Muted,w-154,h-40,128,34,2);
+            Txt("DiskLens  2.3.0",small,Muted,w-154,h-40,128,34,2);
             if(focus>=0 && focus<hits.Count)ControlPaint.DrawFocusRectangle(canvas,hits[focus].box,Blue,White);
         }
         public void Verify(string directory) {

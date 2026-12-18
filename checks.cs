@@ -85,6 +85,63 @@ namespace DiskLens {
                     using(var f=File.OpenWrite(file)) f.SetLength(1200000);
                     Thread.Sleep(700); Check(j.Flush().Any(c=>c.delta==1200000),"accumulated small writes");
                 }
+                Check(measured.paged>0 && measured.nonpaged>0 && Reading.Decode(measured.Encode()).nonpaged==measured.nonpaged,"live kernel pools and roundtrip");
+                var legacy=Reading.Decode(String.Join("\t",measured.Encode().Split('\t').Take(14)));
+                Check(legacy!=null && legacy.paged==-1 && legacy.nonpaged==-1,"old rows preserve missing pool metrics");
+                var change=Reading.Decode(measured.Encode());change.paged+=128*Units.MB;
+                Check(SystemTrace.Reason(measured,change,false)=="内核池变化","pool threshold");
+                string area=test.CreateSubdirectory("replay").FullName;
+                var repo=new Reports(area);
+                File.WriteAllText(Path.Combine(area,"activity.tsv"),now.ToString("O")+"\t缩小\t-3221225472\t10737418240\tC:\\pagefile.sys\r\n");
+                Check(repo.Analyze(now.AddMinutes(-1),now.AddMinutes(1),now.AddMinutes(1),0,null).known==0,"stale historical paging event excluded without endpoints");
+                var left=new Reading{when=now.AddMinutes(-1),page=12*gb};
+                var right=new Reading{when=now.AddMinutes(1),page=12*gb-4096};
+                new SystemTrace(area).Save(left);
+                Check(repo.Analyze(left.when,right.when,right.when,4096,right).known==-4096,"system endpoints override stale 3 GiB notification");
+                var log=new CapacityLog(Path.Combine(area,"capacity.csv"));
+                log.Observe(now,30*gb,80*gb);log.Observe(now.AddSeconds(2),27*gb,80*gb);
+                log.Observe(now.AddSeconds(4),38*gb,80*gb);log.Observe(now.AddSeconds(6),30*gb,80*gb);
+                Check(log.Flush().Select(x=>x.used).SequenceEqual(new[]{27*gb,38*gb,30*gb}) && log.Flush().Count==0,"retain both extrema and last in time order");
+                var savedTrace=new SystemTrace(area);
+                savedTrace.Save(new Reading{when=now.AddSeconds(5),reason="容量事件",free=40*gb});
+                var timeline=repo.Series(now,now.AddSeconds(10));
+                Check(timeline.Count==4 && timeline[2].used==40*gb,"recover historical system low");
+                var burstRows=new[]{new Change{path=dump,time=now,delta=4*gb,size=4*gb},
+                    new Change{path=dump+"2",time=now.AddSeconds(1),delta=3*gb,size=3*gb},
+                    new Change{path=dump,time=now.AddSeconds(5),delta=-4*gb},
+                    new Change{path=dump+"2",time=now.AddSeconds(6),delta=-3*gb},
+                    new Change{path=dump+"3",time=now.AddSeconds(10),delta=2*gb,size=2*gb},
+                    new Change{path=dump+"3",time=now.AddSeconds(15),delta=-2*gb}};
+                var incidents=Analysis.Build(burstRows,now.AddSeconds(-1),now.AddMinutes(2),0).Incidents(timeline);
+                Check(incidents.Count==1 && incidents[0].events==3 && incidents[0].peak==7*gb && incidents[0].net==0,"group related dumps without summing nonoverlapping peaks");
+                Check(Analysis.Classify(@"C:\Temp\quark-agent\pip\file")=="夸克 AI" &&
+                    Analysis.Classify(@"C:\Temp\360UnPackTmp64\a")=="360" && Analysis.Classify(@"C:\Documents\LCEDA-Pro\a")=="嘉立创 EDA","specific apps before generic temp");
+                var seed=new Snapshot{time=now.AddHours(-20)};
+                seed.files.Add(@"C:\pagefile.sys");seed.sizes[@"C:\pagefile.sys"]=15*gb;
+                seed.sizes[root]=100;seed.sizes[sub]=100;seed.Save(area);
+                var end=new Snapshot{time=now.AddHours(-1)};
+                end.sizes[root]=200;end.sizes[sub]=200;end.Save(area);
+                var rank=repo.Compare(now.AddDays(-1),now);
+                Check(rank.folders.Single().path==sub && rank.known==100,"snapshot ranking counts a child once");
+                Check(rank.groups.Sum(r=>r.net)==rank.known && rank.groups.Count==1,"signed application totals agree with folder changes");
+                using(var j=new Journal(root,area)) {
+                    j.Seed(seed);
+                    var field=typeof(Journal).GetField("known",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+                    Check(!((System.Collections.IDictionary)field.GetValue(j)).Contains(@"C:\pagefile.sys"),"no obsolete page baseline");
+                    j.Start();
+                    string src=test.CreateSubdirectory("incoming").FullName;
+                    var nested=Directory.CreateDirectory(Path.Combine(src,"nested")).FullName;
+                    using(var z=File.Create(Path.Combine(nested,"big.dat")))z.SetLength(3*Units.MB);
+                    for(int k=0;k<6;k++)using(var z=File.Create(Path.Combine(nested,k+".bin")))z.SetLength(200000);
+                    string target=Path.Combine(root,"moved");
+                    Directory.Move(src,target);Thread.Sleep(900);
+                    var added=j.Flush();
+                    Check(added.Any(c=>c.path.EndsWith("big.dat") && c.delta==3*Units.MB),"directory move finds nested file");
+                    var aggregate=Analysis.Build(added,now.AddHours(-1),DateTime.Now.AddSeconds(1),0);
+                    Check(aggregate.known==3*Units.MB+1200000 && aggregate.folders.Single().path==Path.Combine(target,"nested") && aggregate.files.Count==1,"batch small files once in correct folder");
+                    Directory.Move(target,src);Thread.Sleep(900);
+                    Check(j.Flush().Sum(x=>x.delta)==-aggregate.known,"move out reverses recorded subtree");
+                }
             } finally { test.Delete(true); }
         }
     }
