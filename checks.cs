@@ -17,6 +17,14 @@ namespace DiskLens {
                 Check(!Units.Due(now,now.AddHours(-23),DateTime.MinValue,false) &&
                       Units.Due(now,now.AddDays(-1),DateTime.MinValue,false) &&
                       !Units.Due(now,now.AddDays(-2),DateTime.MinValue,true),"daily and manual schedule");
+                using(var journal=new Journal(root,test.FullName)) {
+                    journal.MarkLoss("文件事件队列溢出"); journal.MarkLoss("文件事件队列溢出");
+                    journal.MarkLoss("新目录读取失败");
+                    var loss=journal.DrainLoss();
+                    Check(loss!=null && loss.count==3 && loss.reasons.Contains("文件事件队列溢出×2") &&
+                          loss.reasons.Contains("新目录读取失败×1") && journal.LossCount("文件事件队列溢出")==2 &&
+                          journal.DrainLoss()==null,"loss reasons aggregate without losing lifetime counts");
+                }
                 var trigger=new SpaceTrigger(test.FullName,20*Units.GB,now.AddDays(-1));
                 long gb=Units.GB;
                 Check(trigger.Sample(now,21*gb,50*gb)==0 && trigger.Sample(now,23*gb-1,50*gb)==0 && !trigger.Take(false),"below 3 GiB");

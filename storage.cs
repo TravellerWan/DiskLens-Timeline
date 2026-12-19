@@ -255,6 +255,40 @@ namespace DiskLens {
         FileSystemWatcher watcher,dirs;
         readonly Dictionary<string,bool> trees=new Dictionary<string,bool>(Units.CI);
         readonly Dictionary<string,Dictionary<string,long>> small=new Dictionary<string,Dictionary<string,long>>(Units.CI);
+        readonly Dictionary<string,int> pendingLosses=new Dictionary<string,int>(StringComparer.Ordinal);
+        readonly Dictionary<string,int> totalLosses=new Dictionary<string,int>(StringComparer.Ordinal);
+        internal sealed class LossSummary {
+            public DateTime first,last;
+            public int count;
+            public string reasons;
+        }
+        internal void MarkLoss(string reason) {
+            lock(gate) {
+                int count;
+                pendingLosses.TryGetValue(reason,out count);
+                pendingLosses[reason]=count==Int32.MaxValue?count:count+1;
+                totalLosses.TryGetValue(reason,out count);
+                totalLosses[reason]=count==Int32.MaxValue?count:count+1;
+                if(firstLoss==DateTime.MinValue)firstLoss=DateTime.Now;
+                lastLoss=DateTime.Now;
+            }
+        }
+        DateTime firstLoss=DateTime.MinValue,lastLoss=DateTime.MinValue;
+        public bool HasLoss { get { lock(gate) return pendingLosses.Count!=0; } }
+        public LossSummary DrainLoss() {
+            lock(gate) {
+                if(pendingLosses.Count==0)return null;
+                int count=0;
+                foreach(int n in pendingLosses.Values) count=Int32.MaxValue-count<n?Int32.MaxValue:count+n;
+                var summary=new LossSummary{first=firstLoss,last=lastLoss,count=count,
+                    reasons=String.Join(", ",pendingLosses.OrderBy(p=>p.Key).Select(p=>p.Key+"×"+p.Value))};
+                pendingLosses.Clear(); firstLoss=lastLoss=DateTime.MinValue;
+                return summary;
+            }
+        }
+        internal int LossCount(string reason) {
+            lock(gate) { int count; return totalLosses.TryGetValue(reason,out count)?count:0; }
+        }
         internal static bool Managed(string path) {
             return Units.CI.Equals(path,@"C:\pagefile.sys") || Units.CI.Equals(path,@"C:\hiberfil.sys");
         }
@@ -265,7 +299,7 @@ namespace DiskLens {
         void QueueTree(string path,bool added) {
             lock(gate) {
                 if(Ignored(path))return;
-                if(trees.Count>=512) { lost=true; return; }
+                if(trees.Count>=512) { MarkLoss("目录事件队列溢出"); return; }
                 trees[path]=added;
             }
         }
@@ -282,7 +316,7 @@ namespace DiskLens {
                 }
                 for(string parent=Units.Parent(path);parent.Length>3;parent=Units.Parent(parent)) {
                     if(!removed.Contains(parent))continue;
-                    if(batch.Count>=16000){lost=true;return;}
+                    if(batch.Count>=16000){MarkLoss("事件批次达到上限");return;}
                     batch[path]=false;break;
                 }
             }
@@ -293,10 +327,10 @@ namespace DiskLens {
                 string dir=todo.Dequeue();
                 if(Ignored(dir) || !visited.Add(dir))continue;
                 try {
-                    if(--budget<0){lost=true;return;}
+                    if(--budget<0){MarkLoss("新目录枚举达到上限");return;}
                     if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)continue;
                     foreach(string name in Directory.EnumerateFileSystemEntries(dir)) {
-                        if(--budget<0 || batch.Count>=16000){lost=true;return;}
+                        if(--budget<0 || batch.Count>=16000){MarkLoss("新目录枚举达到上限");return;}
                         if(Ignored(name))continue;
                         var attr=File.GetAttributes(name);
                         if((attr&FileAttributes.ReparsePoint)!=0)continue;
@@ -305,12 +339,11 @@ namespace DiskLens {
                     }
                 } catch(DirectoryNotFoundException) { }
                 catch(FileNotFoundException) { }
-                catch(IOException) { lost=true; }
-                catch(UnauthorizedAccessException) { lost=true; }
-                catch(ArgumentException) { lost=true; }
+                catch(IOException) { MarkLoss("新目录读取失败"); }
+                catch(UnauthorizedAccessException) { MarkLoss("新目录访问被拒"); }
+                catch(ArgumentException) { MarkLoss("新目录路径异常"); }
             }
         }
-        public volatile bool lost;
         public Journal(string rootPath,string dataPath) { root=rootPath; folder=dataPath; }
         public void Start() {
             Dispose();
@@ -322,7 +355,7 @@ namespace DiskLens {
             watcher.Changed+=(s,e)=>Queue(e.FullPath,false);
             watcher.Deleted+=(s,e)=>Queue(e.FullPath,false);
             watcher.Renamed+=(s,e)=>{ Queue(e.OldFullPath,false); Queue(e.FullPath,true); };
-            watcher.Error+=(s,e)=>{ lost=true; Units.Error(e.GetException()); };
+            watcher.Error+=(s,e)=>{ MarkLoss("文件通知缓冲区异常"); Units.Error(e.GetException()); };
             dirs=new FileSystemWatcher(root);
             dirs.IncludeSubdirectories=true;
             dirs.InternalBufferSize=32768;
@@ -330,14 +363,14 @@ namespace DiskLens {
             dirs.Created+=(s,e)=>QueueTree(e.FullPath,true);
             dirs.Deleted+=(s,e)=>QueueTree(e.FullPath,false);
             dirs.Renamed+=(s,e)=>{QueueTree(e.OldFullPath,false);QueueTree(e.FullPath,true);};
-            dirs.Error+=(s,e)=>{lost=true;Units.Error(e.GetException());};
+            dirs.Error+=(s,e)=>{MarkLoss("目录通知缓冲区异常");Units.Error(e.GetException());};
             dirs.EnableRaisingEvents=true;
             watcher.EnableRaisingEvents=true;
         }
         void Queue(string path,bool created) {
             lock(gate) {
                 if(Ignored(path))return;
-                if(pending.Count>=12000) { lost=true; return; }
+                if(pending.Count>=12000) { MarkLoss("文件事件队列溢出"); return; }
                 if(created || !pending.ContainsKey(path))pending[path]=created;
             }
         }
@@ -355,7 +388,7 @@ namespace DiskLens {
             Expand(batch,changes);
             var touched=new HashSet<string>(Units.CI);
             var list=new List<Change>();
-            if(known.Count>80000) { known.Clear(); small.Clear(); lost=true; }
+            if(known.Count>80000) { known.Clear(); small.Clear(); MarkLoss("文件基准超过内存保护上限"); }
             foreach(var kv in batch) {
                 string path=kv.Key;
                 long before,now=0;

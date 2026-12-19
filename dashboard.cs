@@ -13,8 +13,8 @@ using System.Text;
 
 [assembly: System.Reflection.AssemblyTitle("DiskLens")]
 [assembly: System.Reflection.AssemblyProduct("DiskLens Timeline")]
-[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.0.0")]
 
 namespace DiskLens {
     internal static class Program {
@@ -219,7 +219,7 @@ namespace DiskLens {
         readonly Font metric=new Font("Segoe UI",14f,FontStyle.Bold);
         public Dashboard(EventWaitHandle wake,bool test) {
             signal=wake; verify=test;
-            Text="C 盘监控   ·   DiskLens 2.3.0";
+            Text="C 盘监控   ·   DiskLens 2.4.0";
             AutoScaleMode=AutoScaleMode.None;
             Font=new Font("Microsoft YaHei UI",9.5f);
             Icon=MakeIcon(); BackColor=Bg; ForeColor=Ink;
@@ -492,8 +492,22 @@ namespace DiskLens {
             }
         }
         void StartWatch() {
-            try { journal.lost=false; journal.Start(); watching=true; }
+            try { journal.Start(); watching=true; }
             catch(Exception ex) { watching=false; Warn(ex); }
+        }
+        void RecordLoss(Journal.LossSummary loss) {
+            try {
+                string file=Path.Combine(Units.Home,"watch_health.tsv");
+                if(File.Exists(file) && new FileInfo(file).Length>1024*1024) {
+                    string old=Path.Combine(Units.Home,"watch_health_old.tsv");
+                    if(File.Exists(old))File.Replace(file,old,null); else File.Move(file,old);
+                }
+                bool header=!File.Exists(file);
+                using(var w=new StreamWriter(file,true,Encoding.UTF8)) {
+                    if(header)w.WriteLine("first_local\tlast_local\tevent_count\treasons");
+                    w.WriteLine("{0:O}\t{1:O}\t{2}\t{3}",loss.first,loss.last,loss.count,loss.reasons.Replace("\t"," ").Replace("\r"," ").Replace("\n"," "));
+                }
+            } catch(Exception ex) { Units.Error(ex); }
         }
         void Warn(Exception ex) { notice=ex.Message; lastNotice=DateTime.Now; Units.Error(ex); }
         void UpdateStatus() {
@@ -533,7 +547,14 @@ namespace DiskLens {
                     foreach(var p in capacity.Flush())points.Add(new KeyValuePair<DateTime,long>(p.time,p.used));
                     if(!watching) StartWatch();
                 }
-                if(journal.lost) { lostEvents=true; StartWatch(); Warn(new IOException("部分文件事件可能遗漏，可点击立即扫描")); }
+                var loss=journal.DrainLoss();
+                if(loss!=null) {
+                    lostEvents=true;
+                    trigger.pending=true;
+                    RecordLoss(loss);
+                    if(watching && loss.reasons.Contains("通知缓冲区异常"))StartWatch();
+                    Warn(new IOException("文件事件可能遗漏（"+loss.reasons+"），已安排限频补扫"));
+                }
                 if(!flushBusy && watching) Flush();
                 DateTime reference=current==null?DateTime.MinValue:current.time;
                 if(now>=retryAfter && now-lastExtra>=TimeSpan.FromMinutes(30) && trigger.Take(busy)) {
