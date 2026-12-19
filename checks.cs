@@ -5,9 +5,63 @@ using System.Linq;
 namespace DiskLens {
     class Checks {
         static void Check(bool value,string name) { if(!value) throw new Exception(name); Console.WriteLine("PASS "+name); }
+        static void CleanupChecks(DirectoryInfo test) {
+            var root=test.CreateSubdirectory("clean");
+            string folder=root.CreateSubdirectory("Temp").FullName;
+            string target=Path.Combine(folder,"示例.tmp");
+            string busy=Path.Combine(folder,"busy.tmp"), changed=Path.Combine(folder,"changed.tmp");
+            string replaced=Path.Combine(folder,"replaced.tmp");
+            string install=Path.Combine(folder,"setup.exe");
+            string sub=root.CreateSubdirectory(@"Temp\installer").FullName;
+            string recent=Path.Combine(folder,"recent.tmp");
+            string protect=Path.Combine(folder,"protect.tmp");
+            DateTime past=DateTime.UtcNow.AddDays(-20);
+            foreach(var name in new[]{target,busy,changed,replaced,install,Path.Combine(sub,"other.tmp"),protect}) {
+                File.WriteAllText(name,new String('x',8192));
+                File.SetCreationTimeUtc(name,past);File.SetLastWriteTimeUtc(name,past);
+            }
+            File.WriteAllText(recent,new String('x',8192));
+            File.SetAttributes(protect,FileAttributes.ReadOnly);
+            var nv=root.CreateSubdirectory(@"NVIDIA\DXCache").FullName;
+            string shader=Path.Combine(nv,"0123456789abcdef.nvph");
+            File.WriteAllText(shader,new String('x',8192));
+            File.SetCreationTimeUtc(shader,past);File.SetLastWriteTimeUtc(shader,past);
+            var engine=new Cleanup(root.FullName,true);
+            try {
+                var plan=engine.Scan(()=>false);
+                Check(plan.Count==5 && plan.All(x=>new[]{target,busy,changed,replaced,shader}.Contains(x.path)),"scope, age, protected files, no recursion");
+                var chosen=plan.Single(x=>x.path==target);
+                Check(engine.Remove(chosen,null)!=null && engine.Remove(chosen,"是")!=null && File.Exists(target)
+                    && !Cleanup.Approved("清理",0),"cancel, invalid confirmation or empty selection");
+                using(var h=File.Open(busy,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+                    Check(engine.Remove(plan.Single(x=>x.path==busy),"清理")!=null,"in-use file skipped");
+                File.AppendAllText(changed,"x");
+                Check(engine.Remove(plan.Single(x=>x.path==changed),"清理")!=null && File.Exists(changed),"resized file skipped");
+                File.Move(replaced,replaced+".old");
+                File.WriteAllText(replaced,new String('y',8192));
+                File.SetCreationTimeUtc(replaced,past);File.SetLastWriteTimeUtc(replaced,past);
+                Check(engine.Remove(plan.Single(x=>x.path==replaced),"清理")!=null && File.Exists(replaced),"replaced file skipped even with same times and size");
+                Check(engine.Remove(new CleanupItem{path=install},"清理")!=null,"outside plan blocked");
+                string result=engine.Remove(chosen,"清理");
+                Check(result==null && !File.Exists(target) && File.Exists(install) && File.Exists(shader) && File.Exists(busy) && File.Exists(recent),"only confirmed fixture removed "+result);
+                Check(engine.Remove(chosen,"清理")!=null && engine.Scan(()=>true).Count==0,"no replay or cancelled plan");
+            } finally { File.SetAttributes(protect,FileAttributes.Normal); }
+            var a=new Snapshot{time=DateTime.Now,used=100,total=1024};
+            var b=new Snapshot{time=a.time.AddMinutes(1),used=125,total=1024};
+            foreach(var snap in new[]{a,b}) {
+                snap.sizes[@"C:\"]=snap==a?90:110;
+                snap.sizes[@"C:\folder"]=snap==a?30:38;
+                snap.sizes[@"C:\pagefile.sys"]=snap==a?50:62;
+                snap.files.Add(@"C:\pagefile.sys");
+            }
+            var diff=SpaceLedger.Compare(a,b);
+            Check(diff.known==20 && diff.used==25 && diff.rows.Count==2 && diff.rows.Single(x=>x.path.EndsWith(".sys")).net==12,"same period ledger avoids double counting");
+            try {SpaceLedger.Compare(b,a); throw new Exception("reversed");}catch(InvalidDataException){}
+        }
         static void Main(string[] args) {
             var test=Directory.CreateDirectory(Path.Combine(Directory.GetCurrentDirectory(),"build",Guid.NewGuid().ToString("N")));
             try {
+                CleanupChecks(test);
                 string root=test.CreateSubdirectory("fixture").FullName;
                 string sub=Directory.CreateDirectory(Path.Combine(root,"中文")).FullName;
                 string file=Path.Combine(sub,"demo.bin");

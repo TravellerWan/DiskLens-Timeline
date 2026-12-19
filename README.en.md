@@ -14,6 +14,14 @@ DiskLens records free space on C: from the Windows system tray. Click a dip on t
 
 The example uses synthetic data. At 20:18 a dump reached 8 GiB and disappeared seven minutes later. The left panel accounts for a separate 10 GiB of net growth. Adding transient peaks to net growth would overstate disk use.
 
+## Analysis and manual cleanup in 2.5.0
+
+Open **分析与清理** from the overview or tray. Compare two snapshots in **同期增减**. System files recorded at both endpoints are separated from the root. The view shows up to 500 largest absolute changes plus those system files. The unexplained difference uses all rows. **临时大目录** locates top-level Temp folders of at least 10 MiB from the ending snapshot. Folders are for inspection only.
+
+In **手动清理**, click **检查候选**, select individual files and choose **核对清单**. Close affected apps first. Review paths and keep any dumps or recovery files still needed. **Typing 清理 and clicking 永久删除 permanently removes the selected files, bypassing the Recycle Bin.** Nothing is preselected. Cancel or close to leave files intact. Monitoring never triggers cleanup.
+
+Only direct files in fixed local user folders on C: qualify. Both creation and modification must be at least 14 days old for Temp .tmp files and process dumps in CrashDumps, 5 days for selected NVIDIA DXCache .nvph files, or 7 days for selected D3DSCache, Steam, default Chrome, Edge and Quark disk cache files and dated LCEDA-Pro debug logs in Documents. Rebuilding shaders may cause temporary stuttering. Checks are capped at 20,000 files per folder and 3,000 candidates overall. Links, protected files and failed rechecks are skipped. Cache files can return. Estimated savings use allocated bytes.
+
 ## Changes in 2.4.0
 
 File notification loss now records its cause, count and time in `data/watch_health.tsv`. Queue overflow, watcher buffer errors, directory enumeration limits and access failures are summarized and request a rescan. Extra scans remain limited to one per 30 minutes. Routine scan frequency is unchanged.
@@ -24,7 +32,7 @@ Choose **近 48 小时** for a two-day view. Each sampling interval keeps both e
 
 ## Build and run
 
-Version 2.4.0 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
+Version 2.5.0 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
 
 > An earlier test executable triggered a 360 heuristic detection. Its cause remains unresolved. This repository distributes source only. Review it before building. If a security product flags a build, stop and keep the detection details. Leave protection enabled.
 

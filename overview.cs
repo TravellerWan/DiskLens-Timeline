@@ -57,7 +57,7 @@ namespace DiskLens {
     }
     internal sealed partial class Overview:Form {
         readonly Reports repo=new Reports(Units.Home);
-        readonly Action details,systems;
+        readonly Action details,systems,cleanup;
         readonly Action<string> explore;
         readonly bool test;
         readonly System.Windows.Forms.Timer pulse=new System.Windows.Forms.Timer{Interval=2000};
@@ -83,7 +83,8 @@ namespace DiskLens {
         Reading current;
         Graphics canvas;
         ReportView report;
-        public Overview(Action open,Action system,Action<string> location,bool checking=false) {
+        public Overview(Action open,Action system,Action<string> location,bool checking=false,Action clean=null) {
+            cleanup=clean??delegate {};
             details=open;systems=system;explore=location;test=checking;
             Text="DiskLens  ·  C 盘空间总览"; BackColor=Bg;
             AutoScaleMode=AutoScaleMode.None; DoubleBuffered=true; ResizeRedraw=true; KeyPreview=true;
@@ -206,6 +207,7 @@ namespace DiskLens {
             ButtonArea("目录明细",new Rectangle(320,16,86,36),details,false,"查看目录、大文件、扫描与开机启动设置");
             ButtonArea("空间分析",new Rectangle(411,16,86,36),()=>Analyze(0));
             ButtonArea("系统变化",new Rectangle(502,16,86,36),systems);
+            ButtonArea("分析与清理",new Rectangle(593,16,106,36),cleanup,false,"对比快照，手动检查清理候选");
             Dot(error!=""?Amber:Green,w-197,34,4);
             Txt(error!=""?"读取异常":loading?"正在更新":"实时更新",normal,error!=""?Amber:Green,w-185,15,80,37);
             ButtonArea("刷新",new Rectangle(w-99,16,74,35),Reload,false,"刷新历史数据  F5");
@@ -398,7 +400,7 @@ namespace DiskLens {
                 "数据范围   "+data.points[0].time.ToString("MM-dd HH:mm:ss")+"  至  "+data.time.ToString("MM-dd HH:mm:ss")+
                 "      ·      目录快照跳过 "+data.missed+" 个不可读项";
             Txt(footer,small,error!=""?Amber:Muted,outer+3,h-40,w-170,34);
-            Txt("DiskLens  2.4.0",small,Muted,w-154,h-40,128,34,2);
+            Txt("DiskLens  2.5.0",small,Muted,w-154,h-40,128,34,2);
             if(focus>=0 && focus<hits.Count)ControlPaint.DrawFocusRectangle(canvas,hits[focus].box,Blue,White);
         }
         public void Verify(string directory) {

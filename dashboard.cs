@@ -13,8 +13,8 @@ using System.Text;
 
 [assembly: System.Reflection.AssemblyTitle("DiskLens")]
 [assembly: System.Reflection.AssemblyProduct("DiskLens Timeline")]
-[assembly: System.Reflection.AssemblyVersion("2.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.5.0.0")]
 
 namespace DiskLens {
     internal static class Program {
@@ -81,6 +81,9 @@ namespace DiskLens {
 
         void RequestExit() {
             if(closing || IsDisposed) return;
+            if(cleanup!=null && !cleanup.IsDisposed && cleanup.Executing) {
+                cleanup.Activate(); return;
+            }
             if(exitPrompt!=null) {
                 exitPrompt.Activate();
                 return;
@@ -143,7 +146,7 @@ namespace DiskLens {
         readonly Reports repo=new Reports(Units.Home);
         Overview overview;
         void ShowHome() {
-            if(overview==null || overview.IsDisposed)overview=new Overview(Reveal,OpenSystems,Explore){Icon=Icon};
+            if(overview==null || overview.IsDisposed)overview=new Overview(Reveal,OpenSystems,Explore,false,OpenCleanup){Icon=Icon};
             overview.Show();overview.WindowState=FormWindowState.Normal;overview.Activate();
         }
         readonly Burst burst=new Burst();
@@ -152,6 +155,11 @@ namespace DiskLens {
         ReportView report;
         readonly SystemTrace trace=new SystemTrace(Units.Home);
         SystemView systems;
+        CleanupView cleanup;
+        void OpenCleanup() {
+            if(cleanup==null || cleanup.IsDisposed) cleanup=new CleanupView(Units.Home,Explore){Icon=Icon};
+            cleanup.Show(); cleanup.WindowState=FormWindowState.Normal; cleanup.Activate();
+        }
         void OpenSystems() {
             if(systems==null || systems.IsDisposed) systems=new SystemView(trace);
             systems.Show(); systems.WindowState=FormWindowState.Normal; systems.Activate();
@@ -219,7 +227,7 @@ namespace DiskLens {
         readonly Font metric=new Font("Segoe UI",14f,FontStyle.Bold);
         public Dashboard(EventWaitHandle wake,bool test) {
             signal=wake; verify=test;
-            Text="C 盘监控   ·   DiskLens 2.4.0";
+            Text="C 盘监控   ·   DiskLens 2.5.0";
             AutoScaleMode=AutoScaleMode.None;
             Font=new Font("Microsoft YaHei UI",9.5f);
             Icon=MakeIcon(); BackColor=Bg; ForeColor=Ink;
@@ -233,6 +241,7 @@ namespace DiskLens {
                 menu.Items.Add("目录明细与设置",null,(s,e)=>Reveal());
                 menu.Items.Add("系统变化与内存",null,(s,e)=>OpenSystems());
                 menu.Items.Add("空间分析与报告",null,(s,e)=>OpenReports());
+                menu.Items.Add("分析与清理",null,(s,e)=>OpenCleanup());
                 menu.Items.Add("立即扫描",null,(s,e)=>Scan());
                 menu.Items.Add("查看 3 GiB 变化记录",null,(s,e)=>{
                     string log=Path.Combine(Units.Home,"space_events.csv");

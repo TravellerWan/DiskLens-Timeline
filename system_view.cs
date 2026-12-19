@@ -21,7 +21,7 @@ namespace DiskLens {
         bool loading;
         DateTime lastHistory=DateTime.MinValue;
         public SystemView(SystemTrace source) {
-            trace=source; Text="系统变化   ·   DiskLens 2.4.0"; ClientSize=new Size(1080,644);
+            trace=source; Text="系统变化   ·   DiskLens 2.5.0"; ClientSize=new Size(1080,644);
             MinimumSize=new Size(1040,560); StartPosition=FormStartPosition.CenterScreen;
             Font=new Font("Microsoft YaHei UI",9.5f); ForeColor=Ink; BackColor=Color.FromArgb(242,246,251);
             title.Text="系统变化"; title.Font=new Font(Font.FontFamily,16,FontStyle.Bold);
