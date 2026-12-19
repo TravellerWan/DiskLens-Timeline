@@ -33,7 +33,7 @@ namespace DiskLens {
         static readonly Color Blue=Color.FromArgb(24,93,185),Ink=Color.FromArgb(24,43,66);
         public ReportView(Reports reportsRepo,Action<string> explore) {
             repo=reportsRepo; open=explore;
-            Text="空间分析   ·   DiskLens 2.5.0"; ClientSize=new Size(1010,640);
+            Text="空间分析   ·   DiskLens 2.6.0"; ClientSize=new Size(1010,640);
             MinimumSize=new Size(940,550); StartPosition=FormStartPosition.CenterScreen;
             Font=new Font("Microsoft YaHei UI",9.5f); BackColor=Color.FromArgb(242,246,251); ForeColor=Ink;
             var title=new Label{Text="空间分析",Font=new Font(Font.FontFamily,15,FontStyle.Bold)};

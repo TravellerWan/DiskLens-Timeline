@@ -14,11 +14,11 @@ DiskLens records free space on C: from the Windows system tray. Click a dip on t
 
 The example uses synthetic data. At 20:18 a dump reached 8 GiB and disappeared seven minutes later. The left panel accounts for a separate 10 GiB of net growth. Adding transient peaks to net growth would overstate disk use.
 
-## Analysis and manual cleanup in 2.5.0
+## Analysis and manual cleanup in 2.6.0
 
-Open **分析与清理** from the overview or tray. Compare two snapshots in **同期增减**. System files recorded at both endpoints are separated from the root. The view shows up to 500 largest absolute changes plus those system files. The unexplained difference uses all rows. **临时大目录** locates top-level Temp folders of at least 10 MiB from the ending snapshot. Folders are for inspection only.
+Choose **空间去哪了？** on the overview and click **最近两次** to compare the last two snapshots. The free-space chart and tab indicator animate briefly on navigation when Windows menu animation is enabled. System files recorded at both endpoints are separated from the root. The view shows up to 500 largest absolute changes plus those system files. The unexplained difference uses all rows. **查看大文件夹** locates top-level Temp folders of at least 10 MiB from the ending snapshot. Folders are for inspection only.
 
-In **手动清理**, click **检查候选**, select individual files and choose **核对清单**. Close affected apps first. Review paths and keep any dumps or recovery files still needed. **Typing 清理 and clicking 永久删除 permanently removes the selected files, bypassing the Recycle Bin.** Nothing is preselected. Cancel or close to leave files intact. Monitoring never triggers cleanup.
+In **哪些能清理？**, click **检查文件**, select individual files and choose **下一步 · 核对**. Close affected apps first. Review paths and keep any dumps or recovery files still needed. **Typing 清理 and clicking 永久删除 permanently removes the selected files, bypassing the Recycle Bin.** Nothing is preselected. Cancel or close to leave files intact. Monitoring never triggers cleanup.
 
 Only direct files in fixed local user folders on C: qualify. Both creation and modification must be at least 14 days old for Temp .tmp files and process dumps in CrashDumps, 5 days for selected NVIDIA DXCache .nvph files, or 7 days for selected D3DSCache, Steam, default Chrome, Edge and Quark disk cache files and dated LCEDA-Pro debug logs in Documents. Rebuilding shaders may cause temporary stuttering. Checks are capped at 20,000 files per folder and 3,000 candidates overall. Links, protected files and failed rechecks are skipped. Cache files can return. Estimated savings use allocated bytes.
 
@@ -32,7 +32,7 @@ Choose **近 48 小时** for a two-day view. Each sampling interval keeps both e
 
 ## Build and run
 
-Version 2.5.0 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
+Version 2.6.0 is a source preview with a **Chinese user interface**. Use a writable local folder on 64-bit Windows with the .NET Framework 4.x x64 C# compiler. Python is optional.
 
 > An earlier test executable triggered a 360 heuristic detection. Its cause remains unresolved. This repository distributes source only. Review it before building. If a security product flags a build, stop and keep the detection details. Leave protection enabled.
 
@@ -44,7 +44,7 @@ Run from PowerShell in the project directory.
 .\DiskLens.exe
 ```
 
-- **目录明细 → 开机启动** enables startup at sign-in for the current user. To move the app, select **退出监控** in the tray and click **确认退出**, move the executable and its sibling `data\` folder together, then launch once from the new location. The monitored drive remains C:.
+- **文件和设置 → 开机启动** enables startup at sign-in for the current user. To move the app, select **退出监控** in the tray and click **确认退出**, move the executable and its sibling `data\` folder together, then launch once from the new location. The monitored drive remains C:.
 - **继续监控** is the default in the exit dialog. Pressing Enter with the default selected, pressing Esc or closing the dialog keeps monitoring active.
 - **最近增长** ranks direct file growth by folder. **短时事件** lists observed peaks of at least 100 MiB followed by a decrease within ten minutes. **系统变化** shows system storage and memory metrics.
 - Capacity checks and file notification batches run roughly every two seconds. Directory scans run on first use, during daily calibration, on request and after some poorly explained changes. Notification-loss reasons are recorded locally, and extra scans are rate-limited to one per 30 minutes.

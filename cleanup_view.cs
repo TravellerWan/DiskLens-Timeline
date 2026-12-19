@@ -12,33 +12,89 @@ namespace DiskLens {
         readonly Action<string> explore;
         readonly Cleanup engine=new Cleanup();
         readonly TabControl tabs=new TabControl();
+        readonly Label guide=Caption(),risk=Caption(),note=Caption();
+        readonly Button clear=Btn("取消勾选"),open=Btn("定位文件"),recent=Btn("最近两次");
+        readonly Panel accent=new Panel{Height=3,BackColor=blue};
+        readonly System.Windows.Forms.Timer slide=new System.Windows.Forms.Timer{Interval=20};
+        readonly System.Diagnostics.Stopwatch clock=new System.Diagnostics.Stopwatch();
+        int origin,destination;
+        bool initialized,loaded,scanned,clearing;
+        readonly ImageList spacing=new ImageList{ImageSize=new Size(1,31)};
+        internal void OpenPage(int page) {
+            if(Executing)return;
+            tabs.SelectedIndex=page;
+            Navigate();
+        }
+        void Navigate() {
+            int page=tabs.SelectedIndex;
+            if(page<0)return;
+            guide.Text=new[]{"比较两次磁盘记录，找出哪些文件夹变大了。","这些临时文件夹较大。先打开看看，里面可能有安装文件或未保存的工作。","第一步   检查文件      ›      第二步   自己勾选      ›      第三步   核对并确认"}[page];
+            destination=page*254+12;origin=accent.Left;
+            slide.Stop();
+            if(initialized && Visible && SystemInformation.IsMenuAnimationEnabled && !SystemInformation.HighContrast &&
+               !SystemInformation.TerminalServerSession && destination!=origin) {clock.Restart();slide.Start();}
+            else accent.Left=destination;
+            if(initialized && !loaded && !busy && page!=2)Reload();
+        }
+        static string Friendly(string path) {
+            switch(path.ToLowerInvariant()) {
+                case @"c:\pagefile.sys":return "Windows 虚拟内存";
+                case @"c:\hiberfil.sys":return "Windows 休眠文件";
+                case @"c:\swapfile.sys":return "Windows 交换文件";
+                case @"c:\":return "C 盘根目录";
+            }
+            if(path.EndsWith(@"\LCEDA-Pro\logs\debug",StringComparison.OrdinalIgnoreCase))return "嘉立创 EDA 调试日志";
+            if(path.EndsWith(@"\NVIDIA\DXCache",StringComparison.OrdinalIgnoreCase))return "NVIDIA 图形缓存";
+            if(path.EndsWith(@"\Temp\360UnPackTmp64",StringComparison.OrdinalIgnoreCase))return "360 临时解压文件";
+            string leaf=Units.Name(path);
+            string parent=Units.Name(Units.Parent(path));
+            if(leaf.Length>28)leaf=leaf.Substring(0,12)+"…"+leaf.Substring(leaf.Length-10);
+            if(parent.Length>20)parent=parent.Substring(0,15)+"…";
+            return parent.Length==0?leaf:parent+"  /  "+leaf;
+        }
+        static string Impact(string kind) {
+            if(kind.Contains("转储"))return "删除后无法用它排查程序崩溃";
+            if(kind.Contains("日志"))return "删除后无法回查当天的运行记录";
+            if(kind.Contains("临时"))return "可能用于恢复未保存的工作";
+            if(kind.Contains("NVIDIA") || kind.Contains("着色"))return "重建时游戏可能短暂卡顿";
+            return "下次打开网页可能稍慢";
+        }
+        static string Change(long delta) {
+            return delta==0?"没有变化":(delta>0?"多占了 ":"腾出了 ")+Units.Size(Math.Abs(delta));
+        }
         readonly ListView growth=Grid(),temp=Grid(),files=Grid();
         readonly ComboBox from=Picker(),to=Picker();
         readonly Label summary=Caption(),scope=Caption(),selected=Caption();
-        readonly Button compare=Btn("对比快照"),refresh=Btn("更新列表"),scan=Btn("检查候选"),review=Btn("核对清单");
+        readonly Button compare=Btn("查看变化"),refresh=Btn("全部记录"),scan=Btn("检查文件"),review=Btn("下一步 · 核对");
         string[] snapshots;
         bool busy;
         volatile bool closed;
         public bool Executing {get;private set;}
         static readonly Color blue=Color.FromArgb(35,94,209),ink=Color.FromArgb(17,40,62),warn=Color.FromArgb(163,57,22);
-        static ComboBox Picker() {return new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=190,Margin=new Padding(0,7,10,0)};}
+        static ComboBox Picker() {return new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=167,Margin=new Padding(0,7,10,0)};}
         static Label Caption() {return new Label{Dock=DockStyle.Fill,TextAlign=ContentAlignment.MiddleLeft,AutoEllipsis=true,UseMnemonic=false};}
-        static Button Btn(string label) {return new Button{Text=label,Width=112,Height=34,FlatStyle=FlatStyle.Flat,
-            BackColor=blue,ForeColor=Color.White,Margin=new Padding(0,2,10,2)};}
+        static Button Btn(string label) {
+            var button=new Button{Text=label,Width=104,Height=35,FlatStyle=FlatStyle.Flat,
+            BackColor=blue,ForeColor=Color.White,Margin=new Padding(0,2,10,2)};
+            button.FlatAppearance.BorderSize=0;
+            button.EnabledChanged+=(s,e)=>button.BackColor=button.Enabled?(button.Text=="永久删除"?warn:blue):Color.FromArgb(228,234,242);
+            return button;
+        }
         static ListView Grid() {
             return new ListView{View=View.Details,FullRowSelect=true,HideSelection=false,MultiSelect=false,
                 BorderStyle=BorderStyle.FixedSingle,ShowItemToolTips=true,Dock=DockStyle.Fill,HeaderStyle=ColumnHeaderStyle.Nonclickable};
         }
         static void Columns(ListView list,string[] titles,int[] widths) {
             for(int i=0;i<titles.Length;i++)list.Columns.Add(titles[i],widths[i]);
-            list.Resize+=(s,e)=>list.Columns[titles.Length-1].Width=Math.Max(335,list.ClientSize.Width-widths.Take(widths.Length-1).Sum()-24);
+            list.Resize+=(s,e)=>list.Columns[titles.Length-1].Width=Math.Max(230,list.ClientSize.Width-widths.Take(widths.Length-1).Sum()-24);
         }
         TableLayoutPanel Page(string title,Control[] tools,Label label,ListView grid,Control bottom) {
+            grid.SmallImageList=spacing;
             var tab=new TabPage(title){BackColor=Color.White,Padding=new Padding(14)};
             tabs.TabPages.Add(tab);
             var layout=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4};
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            foreach(int h in new[]{44,58,0,54})layout.RowStyles.Add(new RowStyle(h==0?SizeType.Percent:SizeType.Absolute,h==0?100:h));
+            foreach(int h in new[]{46,70,0,58})layout.RowStyles.Add(new RowStyle(h==0?SizeType.Percent:SizeType.Absolute,h==0?100:h));
             var line=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false};
             line.Controls.AddRange(tools);
             layout.Controls.Add(line,0,0); layout.Controls.Add(label,0,1); layout.Controls.Add(grid,0,2);layout.Controls.Add(bottom,0,3);
@@ -52,35 +108,57 @@ namespace DiskLens {
         }
         public CleanupView(string folder,Action<string> locate) {
             home=folder;explore=locate;
-            Text="分析与清理   ·   DiskLens 2.5.0";
+            Text="C 盘助手   ·   DiskLens 2.6.0";
             Font=new Font("Microsoft YaHei UI",10);ForeColor=ink;BackColor=Color.FromArgb(240,244,248);
-            StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(930,590);ClientSize=new Size(1080,680);
-            Padding=new Padding(16);tabs.Dock=DockStyle.Fill;tabs.ItemSize=new Size(160,36);tabs.SizeMode=TabSizeMode.Fixed;
-            Controls.Add(tabs);
-            Columns(growth,new[]{"净变化","结束时大小","类别","完整路径  ·  双击定位"},new[]{135,135,145,400});
-            Columns(temp,new[]{"目录大小","建议","完整路径  ·  双击定位"},new[]{135,215,400});
-            var foot=Caption();foot.Text="按净增长排序，负值表示减少。目录只计直属文件，系统文件单列。逻辑大小与实际占用可能不同。";
+            StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(908,568);
+            var screen=Screen.PrimaryScreen.WorkingArea;
+            ClientSize=new Size(Math.Min(1130,screen.Width-30),Math.Min(708,screen.Height-60));
+            Padding=new Padding(16);tabs.Dock=DockStyle.Fill;tabs.ItemSize=new Size(254,42);tabs.SizeMode=TabSizeMode.Fixed;
+            var header=new Panel{Height=65,Dock=DockStyle.Top};
+            guide.Dock=DockStyle.Top;guide.Height=55;guide.ForeColor=ink;guide.Font=new Font(Font.FontFamily,11,FontStyle.Bold);
+            accent.Width=226;accent.Top=60;accent.Left=12;
+            header.Controls.Add(accent);header.Controls.Add(guide);
+            Controls.Add(tabs);Controls.Add(header);
+            slide.Tick+=(s,e)=>{
+                double t=Math.Min(1,clock.Elapsed.TotalMilliseconds/180);
+                accent.Left=destination+(int)((origin-destination)*Math.Pow(1-t,3));
+                if(t>=1 || !Visible){slide.Stop();accent.Left=destination;}
+            };
+            Columns(growth,new[]{"占用变化","后来占用","文件或文件夹","所属类别","位置  ·  双击打开"},new[]{112,112,216,121,400});
+            Columns(temp,new[]{"占用空间","文件夹名称","位置  ·  双击打开"},new[]{135,215,400});
+            var foot=Caption();foot.Text="橙色表示多占空间，绿色表示释放空间。只统计文件夹本层，系统文件单列。双击一行查看位置。";
+            from.AccessibleName="开始时间";to.AccessibleName="结束时间";
             var arrow=new Label{Text="至",Width=32,Height=34,TextAlign=ContentAlignment.MiddleLeft};
-            Page("同期增减",new Control[]{from,arrow,to,compare,refresh},summary,growth,foot);
-            var note=Caption();note.Text="结束快照中的用户 Temp 一级目录（≥10 MiB，含子目录）。可能含安装程序、自动保存或恢复数据。";
+            Page("空间去哪了？",new Control[]{from,arrow,to,compare,recent,refresh},summary,growth,foot);
+            note.Text="正在读取临时文件夹…";
             var endNote=Caption();endNote.Text="这里只能定位。检查清理候选时也不会递归删除这些目录。";
             var locateBtn=Btn("定位目录");
             locateBtn.Click+=(s,e)=>{if(temp.SelectedItems.Count>0 && temp.SelectedItems[0].ToolTipText.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase) && !temp.SelectedItems[0].ToolTipText.Contains("\""))explore(temp.SelectedItems[0].ToolTipText);};
-            Page("临时大目录",new Control[]{locateBtn},note,temp,endNote);
+            Page("查看大文件夹",new Control[]{locateBtn},note,temp,endNote);
             files.CheckBoxes=true;
-            Columns(files,new[]{"类别与最低天数","已分配","最后修改","完整路径"},new[]{185,110,158,400});
-            scope.Text="仅检查当前用户的旧 .tmp、转储、EDA 调试日志、着色器和浏览器缓存。检查不会删除文件。";
-            var open=Btn("定位文件");open.Click+=(s,e)=>{if(files.SelectedItems.Count>0)explore(((CleanupItem)files.SelectedItems[0].Tag).path);};
-            var clear=Btn("取消勾选");
-            clear.Click+=(s,e)=>{foreach(var item in files.CheckedItems.Cast<ListViewItem>().ToArray())item.Checked=false;};
+            Columns(files,new[]{"勾选要清理的文件","占用空间","删除后的影响","最后修改","文件名"},new[]{180,100,238,123,320});
+            scope.Text="点击「检查文件」查看旧缓存、临时文件、日志和转储。只检查指定位置，不会删除任何东西。";
+            open.Click+=(s,e)=>{if(files.SelectedItems.Count>0)explore(((CleanupItem)files.SelectedItems[0].Tag).path);};
+            open.Enabled=clear.Enabled=false;
+            clear.Click+=(s,e)=>{
+                clearing=true;
+                try {foreach(var item in files.CheckedItems.Cast<ListViewItem>().ToArray())item.Checked=false;}
+                finally {clearing=false;UpdateSelected();}
+            };
             var bottom=new Panel{Dock=DockStyle.Fill,Padding=new Padding(0,6,0,4)};
-            review.Dock=DockStyle.Right;review.Enabled=false;
-            bottom.Controls.Add(selected);bottom.Controls.Add(review);
-            Page("手动清理",new Control[]{scan,open,clear},scope,files,bottom);
+            review.Dock=DockStyle.Right;review.Enabled=false;review.Width=158;
+            selected.Height=27;selected.Dock=DockStyle.Top;
+            risk.ForeColor=warn;risk.Text="不会自动勾选。确认删除后不进回收站。";
+            var info=new Panel{Dock=DockStyle.Fill};
+            info.Controls.Add(risk);info.Controls.Add(selected);
+            risk.Dock=DockStyle.Bottom;risk.Height=21;
+            selected.Height=21;
+            bottom.Controls.Add(info);bottom.Controls.Add(review);
+            Page("哪些能清理？",new Control[]{scan,open,clear},scope,files,bottom);
             selected.Text="默认不勾选。删除将跳过回收站，需另行确认。";
             files.SelectedIndexChanged+=(s,e)=>{
-                if(!busy && files.SelectedItems.Count>0)
-                    scope.Text="选中文件   ·   "+((CleanupItem)files.SelectedItems[0].Tag).path+"\r\n勾选后才会加入清单。请先关闭相关程序，确认不再需要日志和转储。";
+                open.Enabled=!busy && files.SelectedItems.Count>0;
+                risk.Text=open.Enabled?"永久删除，不进回收站  ·  "+((CleanupItem)files.SelectedItems[0].Tag).path:"确认删除后不进回收站。";
             };
             files.ItemChecked+=(s,e)=>UpdateSelected();
             scan.Click+=(s,e)=>StartScan();
@@ -89,16 +167,21 @@ namespace DiskLens {
             compare.Click+=(s,e)=>Compare();
             from.SelectedIndexChanged+=(s,e)=>ResetResults();
             to.SelectedIndexChanged+=(s,e)=>ResetResults();
-            Shown+=(s,e)=>Reload();
+            recent.Click+=(s,e)=>Reload(true);
+            tabs.SelectedIndexChanged+=(s,e)=>Navigate();
+            Shown+=(s,e)=>{initialized=true;Navigate();};
             FormClosing+=(s,e)=>{if(Executing && e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
-            FormClosed+=(s,e)=>closed=true;
+            FormClosed+=(s,e)=>{closed=true;slide.Dispose();spacing.Dispose();};
         }
         void ResetResults() {
-            growth.Items.Clear();temp.Items.Clear();summary.Text="点击「对比快照」核对选定时间段。";
+            growth.Items.Clear();temp.Items.Clear();summary.Text=note.Text="请在「空间去哪了？」中选好时间，再点击「查看变化」。";
         }
         void Lock(bool value) {
             busy=value;
-            scan.Enabled=compare.Enabled=refresh.Enabled=from.Enabled=to.Enabled=files.Enabled=!busy;
+            recent.Enabled=scan.Enabled=compare.Enabled=refresh.Enabled=from.Enabled=to.Enabled=files.Enabled=!busy;
+            open.Enabled=!busy && files.SelectedItems.Count>0;
+            clear.Enabled=!busy && files.CheckedItems.Count>0;
+            if(!busy && !loaded && tabs.SelectedIndex!=2)Reload();
             UpdateSelected();
         }
         void Run(Action work,Action done,Label message) {
@@ -116,7 +199,8 @@ namespace DiskLens {
                 } catch(InvalidOperationException) {}
             });
         }
-        void Reload() {
+        void Reload(bool lastTwo=false) {
+            loaded=true;
             try {
                 ResetResults();from.Items.Clear();to.Items.Clear();
                 snapshots=Snapshot.List(home);
@@ -124,18 +208,19 @@ namespace DiskLens {
                     string stamp=Units.When(path).ToString("yyyy-MM-dd HH:mm:ss");
                     from.Items.Add(stamp);to.Items.Add(stamp);
                 }
-                if(snapshots.Length>0) {to.SelectedIndex=0;from.SelectedIndex=snapshots.Length-1;}
+                if(snapshots.Length>0) {to.SelectedIndex=0;from.SelectedIndex=lastTwo?Math.Min(1,snapshots.Length-1):snapshots.Length-1;}
                 Compare();
             } catch(Exception ex){summary.Text=ex.Message;}
         }
         void Compare() {
             if(busy)return;
             ResetResults();
-            if(to.SelectedIndex<0){summary.Text="等待首份快照。手动清理可独立使用。";return;}
+            if(to.SelectedIndex<0 || from.SelectedIndex<0){summary.Text=note.Text="还没有磁盘记录。可先去「哪些能清理？」检查文件。";return;}
+            if(from.SelectedIndex<to.SelectedIndex){summary.Text=note.Text="左边请选择较早的时间，或点击「最近两次」。";return;}
             var first=snapshots[from.SelectedIndex];var last=snapshots[to.SelectedIndex];
             SpaceLedger ledger=null;
             var folders=new List<ActivityRow>();
-            summary.Text="正在读取本地快照…";
+            summary.Text=note.Text="正在对比已有记录，不会重新扫描 C 盘…";
             Run(()=>{
                 var b=Snapshot.Read(last);
                 string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Temp");
@@ -144,20 +229,29 @@ namespace DiskLens {
                         folders.Add(new ActivityRow{path=kv.Key,latest=kv.Value});
                 if(first!=last)ledger=SpaceLedger.Compare(Snapshot.Read(first),b);
             },()=>{
+                note.Text=Units.When(last).ToString("MM-dd HH:mm")+"   ·   临时目录下有 "+folders.Count+" 个文件夹达到 10 MiB，合计 "+
+                    Units.Size(folders.Sum(x=>x.latest))+"（含子文件夹）。"+(folders.Count==0?" 没有需要查看的大目录。":"");
                 foreach(var f in folders.OrderByDescending(x=>x.latest))
-                    temp.Items.Add(new ListViewItem(new[]{Units.Size(f.latest),"仅定位 · 请先核实用途",f.path}){ToolTipText=f.path});
-                if(folders.Count==0)temp.Items.Add("无 ≥10 MiB 目录");
+                    temp.Items.Add(new ListViewItem(new[]{Units.Size(f.latest),Units.Name(f.path),f.path}){ToolTipText=f.path});
+
                 if(ledger==null){summary.Text="需要两份不同的快照才能比较。仍可查看临时目录和手动检查文件。";return;}
-                summary.Text="整盘占用  "+Units.Delta(ledger.used)+"      已记录逻辑净变化  "+Units.Delta(ledger.known)+
-                    "      未解释差额  "+Units.Delta(ledger.used-ledger.known)+"\r\n"+
-                    ledger.start.ToString("MM-dd HH:mm:ss")+" → "+ledger.end.ToString("MM-dd HH:mm:ss")+
-                    "    ·    两次共跳过 "+ledger.missed+" 项    ·    仅列变化最大的 500 项及系统文件";
+                var largest=ledger.rows.OrderByDescending(x=>x.net).FirstOrDefault(x=>x.net>0);
+                string lead=largest==null?"没有记录到增长的文件夹或系统文件":
+                    "增长最多的是 "+Friendly(largest.path)+"（"+Units.Delta(largest.net)+"）";
+                summary.Text="C 盘"+Change(ledger.used)+"。"+lead+"。\r\n"+
+                    ledger.start.ToString("MM-dd HH:mm")+" → "+ledger.end.ToString("MM-dd HH:mm")+
+                    "   ·   文件变化合计 "+Units.Delta(ledger.known)+"   ·   未对上 "+Units.Delta(ledger.used-ledger.known)+
+                    "   ·   跳过 "+ledger.missed+" 项   ·   最多显示 500 项及系统文件";
                 growth.BeginUpdate();
                 try {
                     var top=ledger.rows.OrderByDescending(x=>Math.Abs(x.net)).Take(500).Union(ledger.rows.Where(x=>x.path.LastIndexOf('\\')==2 && x.path.EndsWith(".sys")));
                     foreach(var r in top.OrderByDescending(x=>x.net))
-                        growth.Items.Add(new ListViewItem(new[]{Units.Delta(r.net),Units.Size(r.latest),r.category,r.path}){
-                            ToolTipText=r.path,ForeColor=r.net>0?warn:r.net<0?Color.Teal:ink});
+                        {
+                        var row=new ListViewItem(new[]{Units.Delta(r.net),Units.Size(r.latest),Friendly(r.path),r.category,r.path}){
+                            ToolTipText=r.path,ForeColor=ink,UseItemStyleForSubItems=false};
+                        row.SubItems[0].ForeColor=r.net>0?warn:r.net<0?Color.Teal:ink;
+                        growth.Items.Add(row);
+                    }
                 } finally {growth.EndUpdate();}
             },summary);
         }
@@ -165,23 +259,29 @@ namespace DiskLens {
             return files.CheckedItems.Cast<ListViewItem>().Select(x=>(CleanupItem)x.Tag).ToArray();
         }
         void UpdateSelected() {
+            if(clearing)return;
             if(busy){review.Enabled=false;return;}
             var items=Selection();
-            review.Enabled=!busy && items.Length>0;
+            clear.Enabled=review.Enabled=!busy && items.Length>0;
+            if(items.Length==0){selected.Text=scanned?"勾选左侧方框，再点击「下一步 · 核对」。":"先检查文件，再决定是否清理。";return;}
             selected.Text="已选 "+items.Length+" 项  ·  预计最多释放 "+Units.Size(items.Sum(x=>x.allocated))+"    永久删除，跳过回收站";
         }
         internal void StartScan() {
             if(busy)return;
-            files.Items.Clear();scope.Text="仅检查指定目录的直属文件，关闭窗口可取消…";
+            scanned=false;files.Items.Clear();risk.Text="确认删除后不进回收站。";scope.Text="仅检查指定目录的直属文件，关闭窗口可取消…";
             List<CleanupItem> candidates=null;
             Run(()=>candidates=engine.Scan(()=>closed),()=>{
                 files.BeginUpdate();
                 try {
-                    files.Items.AddRange(candidates.Select(c=>new ListViewItem(new[]{c.kind,Units.Size(c.allocated),
-                        c.written.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),c.path}){Tag=c,ToolTipText=c.path}).ToArray());
+                    files.Items.AddRange(candidates.Select(c=>new ListViewItem(new[]{c.kind,Units.Size(c.allocated),Impact(c.kind),
+                        c.written.ToLocalTime().ToString("yyyy-MM-dd"),Units.Name(c.path)}){Tag=c,ToolTipText=c.path}).ToArray());
                 } finally {files.EndUpdate();}
-                scope.Text="候选 "+candidates.Count+" 项  ·  合计 "+Units.Size(candidates.Sum(c=>c.allocated))+"  ·  受保护或读取失败 "+engine.skipped+
-                    (engine.truncated?"  ·  已达检查上限，结果不完整":"")+"\r\n请先关闭相关程序。删除转储或日志会丢失排错证据，着色器重建可能导致游戏短时卡顿。";
+                scanned=candidates.Count>0;
+                scan.Text="重新检查";
+                if(!scanned){scope.Text="指定位置没有找到符合条件的旧文件。"+(engine.truncated?"已达检查上限。":"")+" 跳过 "+engine.skipped+" 项。";return;}
+                var biggest=candidates.GroupBy(c=>c.kind).OrderByDescending(g=>g.Sum(c=>c.allocated)).First();
+                scope.Text="找到 "+candidates.Count+" 项，最多可释放 "+Units.Size(candidates.Sum(c=>c.allocated))+"   ·   占用最多的是 "+biggest.Key.Split('·')[0]+Units.Size(biggest.Sum(c=>c.allocated))+"   ·   跳过 "+engine.skipped+
+                    (engine.truncated?"  ·  已达检查上限，结果不完整":"")+"\r\n仅列出超过相应天数的文件。请先关闭相关软件，拿不准的文件保留不选。";
             },scope);
         }
         internal static string Confirm(IWin32Window owner,CleanupItem[] items) {
@@ -219,7 +319,7 @@ namespace DiskLens {
                     else {count++;bytes+=item.allocated;}
                 }
             },()=>{
-                files.Items.Clear();
+                scanned=false;files.Items.Clear();risk.Text="确认删除后不进回收站。";
                 scope.Text="已删除 "+count+" 项，原分配 "+Units.Size(bytes)+"，跳过 "+errors.Count+" 项。实际空间以整盘可用量为准。\r\n再次操作需重新检查和确认。";
                 if(errors.Count>0)using(var result=new Form{Text="已跳过的文件及原因",ClientSize=new Size(800,420),StartPosition=FormStartPosition.CenterParent}) {
                     result.Controls.Add(new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Dock=DockStyle.Fill,WordWrap=false,Lines=errors.ToArray()});

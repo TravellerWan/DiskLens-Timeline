@@ -57,13 +57,30 @@ namespace DiskLens {
     }
     internal sealed partial class Overview:Form {
         readonly Reports repo=new Reports(Units.Home);
-        readonly Action details,systems,cleanup;
+        readonly Action details,systems;
+        readonly Action<int> cleanup;
+        readonly System.Windows.Forms.Timer motion=new System.Windows.Forms.Timer{Interval=20};
+        readonly System.Diagnostics.Stopwatch elapsed=new System.Diagnostics.Stopwatch();
+        double reveal=1;
+        bool animateNext=true;
+        void Animate() {
+            motion.Stop();reveal=1;
+            if(test || !SystemInformation.IsMenuAnimationEnabled || SystemInformation.HighContrast ||
+               SystemInformation.TerminalServerSession || WindowState==FormWindowState.Minimized)return;
+            elapsed.Restart(); reveal=0;motion.Start();
+        }
+        void Frame(object sender,EventArgs e) {
+            double t=Math.Min(1,elapsed.Elapsed.TotalMilliseconds/260);
+            reveal=1-Math.Pow(1-t,3);
+            if(t>=1 || !Visible || WindowState==FormWindowState.Minimized) {motion.Stop();reveal=1;}
+            Invalidate(new Rectangle(20,76,ClientSize.Width-40,230));
+        }
         readonly Action<string> explore;
         readonly bool test;
         readonly System.Windows.Forms.Timer pulse=new System.Windows.Forms.Timer{Interval=2000};
         readonly ToolTip tip=new ToolTip{InitialDelay=350,ReshowDelay=100,AutoPopDelay=7000};
-        static readonly Color Ink=C(0x11283E),Muted=C(0x576F85),Blue=C(0x235ED1),Green=C(0x007D6B),Amber=C(0xBC5219),
-            Bg=C(0xF0F4F8),Edge=C(0xE0E8F0),Ice=C(0xEAF1FF),White=Color.White;
+        static readonly Color Ink=C(0x11283E),Muted=C(0x576F85),Blue=C(0x235CC9),Green=C(0x007D6B),Amber=C(0xBC5219),
+            Bg=C(0xEFF4FA),Edge=C(0xE0E8F0),Ice=C(0xEAF1FF),White=Color.White;
         static Color C(int rgb) { return Color.FromArgb(255,rgb>>16,(rgb>>8)&255,rgb&255); }
         readonly Font normal=F(13),small=F(12),medium=F(14,true),heading=F(17,true),wordmark=F(23,true,true),
             digits=F(38,true,true),number=F(18,true,true),numeric=F(14,true,true);
@@ -83,13 +100,13 @@ namespace DiskLens {
         Reading current;
         Graphics canvas;
         ReportView report;
-        public Overview(Action open,Action system,Action<string> location,bool checking=false,Action clean=null) {
-            cleanup=clean??delegate {};
+        public Overview(Action open,Action system,Action<string> location,bool checking=false,Action<int> clean=null) {
+            cleanup=clean??delegate {};motion.Tick+=Frame;
             details=open;systems=system;explore=location;test=checking;
             Text="DiskLens  ·  C 盘空间总览"; BackColor=Bg;
             AutoScaleMode=AutoScaleMode.None; DoubleBuffered=true; ResizeRedraw=true; KeyPreview=true;
             StartPosition=FormStartPosition.CenterScreen;
-            MinimumSize=new Size(948,684);
+            MinimumSize=new Size(922,664);
             var bounds=Screen.PrimaryScreen.WorkingArea;
             ClientSize=new Size(Math.Min(1140,bounds.Width-36),Math.Min(780,bounds.Height-60));
             Shown+=(s,e)=>{ if(!test){Reload();pulse.Start();} };
@@ -104,7 +121,7 @@ namespace DiskLens {
                 } catch(Exception ex) { error=ex.Message; Invalidate(); }
             };
             FormClosed+=(s,e)=>{
-                version++;pulse.Dispose();tip.Dispose();
+                version++;motion.Dispose();pulse.Dispose();tip.Dispose();
                 foreach(var font in new[]{normal,small,medium,heading,wordmark,digits,number,numeric})font.Dispose();
             };
             MouseLeave+=(s,e)=>{mouse=new Point(-10,-10);Invalidate();};
@@ -133,6 +150,7 @@ namespace DiskLens {
             return base.ProcessCmdKey(ref m,key);
         }
         void Apply(OverviewData d) {
+            if(animateNext){Animate();animateNext=false;}
             data=d;free=d.free;total=d.total;current=d.metrics;error="";loading=false;Invalidate();
         }
         void Reload() {
@@ -201,46 +219,46 @@ namespace DiskLens {
             }
             Dot(C(0x65F0CA),52,34,4);
             Txt("DiskLens",wordmark,Ink,72,9,132,47);
-            Line(Edge,201,22,201,46);
-            Txt("空间总览",medium,Blue,224,12,83,44,1);
-            Box(new Rectangle(237,64,57,3),Blue,1);
-            ButtonArea("目录明细",new Rectangle(320,16,86,36),details,false,"查看目录、大文件、扫描与开机启动设置");
-            ButtonArea("空间分析",new Rectangle(411,16,86,36),()=>Analyze(0));
-            ButtonArea("系统变化",new Rectangle(502,16,86,36),systems);
-            ButtonArea("分析与清理",new Rectangle(593,16,106,36),cleanup,false,"对比快照，手动检查清理候选");
-            Dot(error!=""?Amber:Green,w-197,34,4);
-            Txt(error!=""?"读取异常":loading?"正在更新":"实时更新",normal,error!=""?Amber:Green,w-185,15,80,37);
-            ButtonArea("刷新",new Rectangle(w-99,16,74,35),Reload,false,"刷新历史数据  F5");
+            Line(Edge,195,21,195,47);
+            Txt("我的 C 盘",heading,Ink,218,11,120,46);
+            ButtonArea("文件和设置",new Rectangle(341,15,99,38),details,false,"打开文件排行、扫描与开机启动设置");
+            ButtonArea("历史报告",new Rectangle(444,15,89,38),()=>Analyze(0));
+            ButtonArea("系统和内存",new Rectangle(537,15,100,38),systems);
+            Dot(error!=""?Amber:Green,w-202,34,4);
+            Txt(error!=""?"更新失败":loading?"正在更新":"监控中",normal,error!=""?Amber:Green,w-188,14,80,39);
+            ButtonArea("刷新",new Rectangle(w-100,15,74,38),Reload,false,"刷新历史记录  F5");
         }
         void Capacity(Rectangle r) {
             int x=r.X+23,y=r.Y,w=r.Width-46;
-            using(var path=PathFor(r,15))
-            using(var fill=new LinearGradientBrush(r,C(0x122C50),C(0x154A83),38f))canvas.FillPath(fill,path);
-            Color light=C(0xBFD4EC),accent=free<15*Units.GB?C(0xFFD298):C(0x64E1CD);
-            Txt("C 盘可用空间",medium,White,x,y+17,w-70,27);
-            Txt(free<15*Units.GB?"空间偏低":"本地磁盘",small,free<15*Units.GB?accent:light,x+w-80,y+18,80,26,2);
-            Txt(total==0?"—":Units.Size(free),digits,White,x-1,y+47,w,54);
-            double used=total>0?1-free/(double)total:0;
-            Box(new Rectangle(x,y+115,w,9),accent,4);
-            Box(new Rectangle(x,y+115,(int)(used*w),9),C(0x669FFF),4);
-            Txt("已用 "+used.ToString("P1"),normal,light,x,y+130,w/2,25);
-            Txt("共 "+Units.Size(total),normal,light,x+w/2,y+130,w-w/2,25,2);
-            Line(C(0x38618A),x,y+166,x+w,y+166);
+            using(var path=PathFor(r,17))
+            using(var fill=new LinearGradientBrush(r,C(0x112C52),C(0x154F80),35f))canvas.FillPath(fill,path);
+            Color light=C(0xC7DBF1),accent=free<15*Units.GB?C(0xFFCE87):C(0x67E7C4);
+            Txt("C 盘还剩多少？",heading,White,x,y+14,w-83,33);
+            Txt(total==0?"正在读取":free<15*Units.GB?"空间偏少":"可用空间",small,accent,x+w-83,y+15,83,32,2);
+            Txt(total==0?"—":Units.Size(free),digits,White,x-1,y+44,w,55);
+            double used=total>0?Math.Max(0,Math.Min(1,1-free/(double)total)):0;
+            Box(new Rectangle(x,y+110,w,10),C(0x38587C),5);
+            Box(new Rectangle(x,y+110,(int)(used*w*reveal),10),accent,5);
+            Txt("已用 "+used.ToString("P1"),normal,light,x,y+126,w/2,26);
+            Txt("共 "+Units.Size(total),normal,light,x+w/2,y+126,w-w/2,26,2);
+            Line(C(0x456689),x,y+164,x+w,y+164);
             long delta=data==null?0:free-(total-data.points[0].used);
-            Txt("时段内可用变化",small,light,x,y+173,114,37);
-            Txt(data==null?"—":Units.Delta(delta),number,delta<0?C(0xFFD298):accent,x+111,y+173,w-111,37,2);
-            Hit(r,details,"打开目录占用与扫描设置");
+            string label=data==null || data.points.Count<2?"正在积累记录":delta==0?"空间没有变化":
+                (delta<0?"可用减少 ":"可用增加 ")+Units.Size(Math.Abs(delta));
+            Txt(label,medium,delta<0?C(0xFFD298):accent,x,y+171,w-50,38);
+            Txt("明细 ›",normal,White,x+w-53,y+171,53,38,2);
+            Hit(r,details,"查看文件大小与开机启动设置");
         }
         void Chart(Rectangle r) {
             Box(r,White,15);
             int x=r.X+21,y=r.Y,w=r.Width-42;
-            Txt("可用空间趋势",heading,Ink,x,y+12,162,34);
+            Txt("剩余空间走势",heading,Ink,x,y+12,162,34);
             string[] tags={"1 小时","24 小时","48 小时","7 天","30 天"};
             int bw=w<570?56:64;
             for(int i=0;i<tags.Length;i++){
                 int index=i;
                 ButtonArea(tags[i],new Rectangle(x+w-(tags.Length-i)*(bw+3),y+13,bw,31),()=>{
-                    if(period!=index){period=index;Reload();}
+                    if(period!=index){period=index;animateNext=true;Reload();}
                 },period==i);
             }
             if(data==null || data.points.Count<2){
@@ -260,6 +278,8 @@ namespace DiskLens {
                 Line(Edge,chart.X,gy,chart.Right,gy);
                 Txt(((hi-span*i/2)/Units.GB).ToString(span<Units.GB?"0.00":"0.0")+" GiB",small,Muted,x,gy-11,62,22);
             }
+            var clip=canvas.Save();
+            if(reveal<1)canvas.SetClip(new Rectangle(chart.X-3,chart.Y-5,(int)(chart.Width*reveal)+4,chart.Height+10),CombineMode.Intersect);
             var line=pts.Select(point).ToArray();
             using(var path=new GraphicsPath()) {
                 path.AddLines(line);path.AddLine(line.Last(),new PointF(chart.Right,chart.Bottom));
@@ -268,11 +288,12 @@ namespace DiskLens {
             }
             using(var pen=new Pen(Blue,2.4f)){pen.LineJoin=LineJoin.Round;canvas.DrawLines(pen,line);}
             var end=line.Last();Dot(White,(int)end.X,(int)end.Y,6);Dot(Blue,(int)end.X,(int)end.Y,4);
+            canvas.Restore(clip);
             var over=chart.Contains(mouse);
             var mark=over?Nearest():low;
             var pos=point(mark);int mx=(int)pos.X,my=(int)pos.Y;
             if(over)Line(C(0x88A6CE),mx,chart.Y,mx,chart.Bottom);
-            if(hi-lo>=64*Units.MB || over) {
+            if(reveal>=1 && (hi-lo>=64*Units.MB || over)) {
                 Dot(White,mx,my,6); Dot(over?Blue:Amber,mx,my,4);
                 int width=over?192:160;
                 int tx=mx+10+width<=chart.Right?mx+10:mx-width-10;
@@ -285,7 +306,7 @@ namespace DiskLens {
                 string format=seconds>86400?"MM-dd HH:mm":"HH:mm";
                 Txt(pts[0].time.AddSeconds(seconds*i/4).ToString(format),small,Muted,px-(i==4?91:i==0?0:47),chart.Bottom+5,94,21,i==4?2:i==0?0:1);
             }
-            Txt("点击曲线，查看该时刻前后两分钟的文件变化",small,Muted,x,y+191,w,21);
+            Txt("曲线往下代表空间变少。点击低点，查看当时的文件变化。",small,Muted,x,y+191,w,21);
             Hit(chart,()=>Analyze(2,Nearest().time));
         }
         TrendPoint Nearest() {
@@ -298,12 +319,12 @@ namespace DiskLens {
         void Ranking(Rectangle r) {
             Box(r,White,15);
             int x=r.X+21,y=r.Y,w=r.Width-42;
-            Txt(growth?"增长最多的目录":"C 盘占用排行",heading,Ink,x,y+11,w-177,34);
+            Txt(growth?"哪些文件夹变大了":"谁占的空间最多",heading,Ink,x,y+11,w-177,34);
             ButtonArea("当前占用",new Rectangle(x+w-163,y+12,80,31),()=>{growth=false;Invalidate();},!growth);
             ButtonArea("最近增长",new Rectangle(x+w-80,y+12,80,31),()=>{growth=true;Invalidate();},growth);
             if(data==null)return;
             var list=growth?data.growth:data.usage;
-            string label=growth?"已记录直属增长  ·  整盘未解释差额 "+Units.Delta(data.residual):"快照 "+(data.scan==DateTime.MinValue?"尚未建立":data.scan.ToString("MM-dd HH:mm:ss")+"  ·  文件逻辑大小");
+            string label=growth?"只算本层文件  ·  尚未对上 "+Units.Delta(data.residual):"快照 "+(data.scan==DateTime.MinValue?"尚未建立":data.scan.ToString("MM-dd HH:mm:ss")+"  ·  点击一行查看位置");
             Txt(label,small,Muted,x,y+47,w,21);
             if(list.Count==0)Txt(growth?"这段时间没有已知净增长。":"等待首次目录扫描完成。",normal,Muted,x,y+103,w,31,1);
             int shown=Math.Min(list.Count,Math.Max(1,(r.Height-112)/24));
@@ -312,9 +333,20 @@ namespace DiskLens {
                 var row=list[i];int rowY=y+76+i*step;
                 Rectangle box=new Rectangle(x-8,rowY,w+16,step);
                 if(box.Contains(mouse)) Box(box,Bg,6);
-                int labelW=Math.Min(210,(int)(w*.40));
+                int labelW=Math.Min(210,(int)(w*.42));
                 string path=row.path;
                 string name=path.Length<=3?path:Units.Name(path);
+                if(!growth) {
+                    switch(name.ToLowerInvariant()) {
+                        case "users": name="用户文件";break;
+                        case "windows":name="Windows 系统";break;
+                        case "program files":name="已安装软件";break;
+                        case "program files (x86)":name="32 位软件";break;
+                        case "programdata":name="软件共享数据";break;
+                        case "pagefile.sys":name="虚拟内存";break;
+                        case "hiberfil.sys":name="休眠文件";break;
+                    }
+                }
                 if(growth && path.Length>3)name=Units.Name(Units.Parent(path))+"\\"+name;
                 if(name.Length>27)name="…"+name.Substring(name.Length-25);
                 Color bar=growth?C(0xF39650):new[]{Blue,C(0x447FDE),C(0x4199AD),C(0x5798DC),C(0x75A8DE),C(0x8AABC9)}[i%6];
@@ -333,22 +365,22 @@ namespace DiskLens {
         void ShortFiles(Rectangle r) {
             Box(r,White,15);
             int x=r.X+21,y=r.Y,w=r.Width-42;
-            Txt("短时事件",heading,Ink,x,y+11,w-112,34);
+            Txt("哪些占用又消失了？",heading,Ink,x,y+11,w-112,34);
             var all=new Rectangle(x+w-103,y+12,103,33);
             Txt("查看全部  ›",normal,Blue,all.X,all.Y,all.Width,all.Height,2);
             Hit(all,()=>Analyze(9));
             if(data==null)return;
             var items=data.bursts;
-            Txt("峰值超过或等于 100 MiB，10 分钟内回落",small,Muted,x,y+47,w,21);
+            Txt("曾占用至少 100 MiB，10 分钟内又变小的文件",small,Muted,x,y+47,w,21);
             if(items.Count==0){
-                Txt("这段时间没有观察到短时大文件。",normal,Muted,x,y+104,w,43,1);
-                Txt("可切换更长的时间范围查看。",small,Muted,x,y+148,w,29,1);return;
+                Txt("这段时间没有发现短时大文件。",normal,Muted,x,y+104,w,43,1);
+                Txt("试试上方的「7 天」或「30 天」。",small,Muted,x,y+148,w,29,1);return;
             }
             var largest=items[0];
             var high=new Rectangle(x,y+78,w,77);
             Box(high,high.Contains(mouse)?C(0xDFEBFF):C(0xEFF5FF),10);
             Txt(largest.category+"  ·  "+largest.events+" 个文件",medium,Ink,x+14,y+85,w-133,29);
-            Txt("估计重叠峰值",small,Muted,x+w-116,y+85,101,26,2);
+            Txt("同时占用约",small,Muted,x+w-116,y+85,101,26,2);
             Txt(largest.first.ToString("HH:mm:ss")+" – "+largest.last.ToString("HH:mm:ss")+
                 (largest.latest==0?"   已移除或清空":"   占用已回落"),small,Green,x+14,y+117,w-130,24);
             Txt(Units.Size(largest.peak),number,Blue,x+w-123,y+111,108,33,2);
@@ -365,23 +397,29 @@ namespace DiskLens {
                 Txt(a.latest==0?"已清空*":"已回落",small,Green,x+w-68,ry,68,step,2);
                 Hit(bounds,()=>Analyze(8,a.peakTime),a.context+"\r\n"+a.peakTime.ToString("MM-dd HH:mm:ss")+" 时峰值 "+Units.Size(a.peak)+"    回落至 "+Units.Size(a.latest));
             }
-            Txt("* 含移除与移出。估计重叠峰值不计入净增长。",small,Muted,x,r.Bottom-36,w,29);
+            Txt("* 含移除与移出。同时占用约不计入净增长。",small,Muted,x,r.Bottom-36,w,29);
         }
-        void Metrics(Rectangle r) {
-            Box(r,r.Contains(mouse)?C(0xF9FCFF):White,13);
-            int sw=(r.Width-151)/4;
-            if(current==null)return;
-            string[] names={"分页文件","休眠文件","NTFS 保留空间","物理内存使用率"};
-            string[] values={Reading.Show(current.page),Reading.Show(current.hiber),Reading.Show(current.reserve),
-                current.physical>0?(current.ram/(double)current.physical).ToString("P1"):"—"};
-            for(int i=0;i<4;i++) {
-                int x=r.X+22+sw*i;
-                if(i>0)Line(Edge,x-18,r.Y+15,x-18,r.Bottom-15);
-                Txt(names[i],small,Muted,x,r.Y+7,sw-21,24);
-                Txt(values[i],number,Ink,x,r.Y+29,sw-21,30);
+        // 三个常用操作与时段筛选分开，点击后只导航，不启动清理。
+        void Guide(Rectangle r,int index,string title,string subtitle,Color color) {
+            bool over=r.Contains(mouse);
+            Box(r,over?C(0xF9FCFF):White,14);
+            int x=r.X+18,y=r.Y+r.Height/2;
+            Box(new Rectangle(x,y-20,40,40),Color.FromArgb(24,color),12);
+            using(var pen=new Pen(color,2.2f)) {
+                pen.StartCap=pen.EndCap=LineCap.Round;pen.LineJoin=LineJoin.Round;
+                if(index==0) {
+                    canvas.DrawEllipse(pen,x+10,y-10,15,15);canvas.DrawLine(pen,x+23,y+3,x+30,y+10);
+                } else if(index==1) {
+                    canvas.DrawLines(pen,new[]{new Point(x+9,y+8),new Point(x+9,y-8),new Point(x+17,y-8),new Point(x+20,y-5),new Point(x+31,y-5),new Point(x+31,y+8),new Point(x+9,y+8)});
+                } else {
+                    canvas.DrawLines(pen,new[]{new Point(x+9,y),new Point(x+17,y+8),new Point(x+30,y-8)});
+
+                }
             }
-            Txt("查看系统变化  ›",normal,Blue,r.Right-146,r.Y,124,r.Height,2);
-            Hit(r,systems,"查看物理内存、保留空间与分页文件随时间的变化");
+            Txt(title,heading,color,x+54,y-26,r.Width-104,28);
+            Txt(subtitle,small,Muted,x+54,y+1,r.Width-96,24);
+            Txt("›",wordmark,color,r.Right-32,y-21,21,40,1);
+            Hit(r,()=>cleanup(index),title+"  ·  "+subtitle);
         }
         protected override void OnPaint(PaintEventArgs e) {
             base.OnPaint(e);canvas=e.Graphics;
@@ -393,14 +431,18 @@ namespace DiskLens {
             Capacity(new Rectangle(outer,86,cap,218));
             Chart(new Rectangle(outer+cap+gap,86,inner-cap-gap,218));
             int lw=(inner-gap)*52/100;
-            Ranking(new Rectangle(outer,320,lw,h-448));
-            ShortFiles(new Rectangle(outer+lw+gap,320,inner-lw-gap,h-448));
-            Metrics(new Rectangle(outer,h-112,inner,68));
+            int third=(inner-2*gap)/3;
+            Guide(new Rectangle(outer,320,third,76),0,"空间去哪了？","对比两次记录，找出增长项",Blue);
+            Guide(new Rectangle(outer+third+gap,320,third,76),1,"查看大文件夹","查看临时目录和安装残留",C(0x7254C7));
+            Guide(new Rectangle(outer+2*(third+gap),320,inner-2*(third+gap),76),2,"哪些能清理？","先看清单，确认后才删除",Green);
+            Ranking(new Rectangle(outer,412,lw,h-456));
+            ShortFiles(new Rectangle(outer+lw+gap,412,inner-lw-gap,h-456));
+
             string footer=error!=""?error:data==null?"正在读取本地记录…":
-                "数据范围   "+data.points[0].time.ToString("MM-dd HH:mm:ss")+"  至  "+data.time.ToString("MM-dd HH:mm:ss")+
-                "      ·      目录快照跳过 "+data.missed+" 个不可读项";
+                "实际记录   "+data.points[0].time.ToString("MM-dd HH:mm:ss")+"  至  "+data.time.ToString("MM-dd HH:mm:ss")+
+                "      ·      扫描时跳过 "+data.missed+" 个不可读项";
             Txt(footer,small,error!=""?Amber:Muted,outer+3,h-40,w-170,34);
-            Txt("DiskLens  2.5.0",small,Muted,w-154,h-40,128,34,2);
+            Txt("DiskLens  2.6.0",small,Muted,w-154,h-40,128,34,2);
             if(focus>=0 && focus<hits.Count)ControlPaint.DrawFocusRectangle(canvas,hits[focus].box,Blue,White);
         }
         public void Verify(string directory) {
